@@ -207,6 +207,8 @@ $('sign-out').onclick = async () => {
 
 const PHASES = [['root', 'Find root'], ['context', 'Home server\u2019s list'], ['walk', 'Walk replies'], ['origin-api', 'Origin API'], ['home', 'Your server'], ['probe', 'Check missing posts']];
 
+const AP_PHASES = new Set(['context', 'walk', 'probe']);
+
 async function runLive(url) {
   const s = session();
   const prog = $('live-progress');
@@ -217,7 +219,7 @@ async function runLive(url) {
   let frame = 0;
   const paint = () => {
     frame = 0;
-    prog.innerHTML = `<div class="phases">${PHASES.filter(([k]) => k !== 'home' || s).map(([k, l]) => `<span class="${k === phase ? 'on' : done.has(k) ? 'done' : ''}">${l}</span>`).join('')}</div>
+    prog.innerHTML = `<div class="phases">${PHASES.filter(([k]) => (k !== 'home' || s) && (proxy || !AP_PHASES.has(k))).map(([k, l]) => `<span class="${k === phase ? 'on' : done.has(k) ? 'done' : ''}">${l}</span>`).join('')}</div>
       <div class="hosts">${[...hosts].map(([h, v]) => `<span class="host ${v.bad === 401 || v.bad === 403 ? 's401' : v.bad ? 'serr' : ''}" title="${v.n} requests">${esc(h)} ${v.n}</span>`).join('')}</div>
       <div class="counter">${requests} requests to ${hosts.size} servers</div>`;
   };
