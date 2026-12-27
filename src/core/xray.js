@@ -96,6 +96,7 @@ export async function xray(input, opts = {}) {
   onPhase('root');
   let root = input;
   let rootInfo = { status: null };
+  let rootApi = null;
   if (activityPub) {
     const ids = await select(base, QUERIES.canonical(input), [input], fetcher.forTag('root'));
     root = ids.find(r => r.id === input)?.id ?? ids[0]?.id ?? input;
@@ -113,22 +114,27 @@ export async function xray(input, opts = {}) {
     }
     // A server that requires signed requests hides the way up, but its Mastodon API may still name the root.
     if (blocked) {
-      const viaApi = await rootViaOriginApi(input, fetcher.forTag('root', { direct: true })).catch(() => null);
-      if (viaApi && viaApi !== root) {
-        root = viaApi;
+      rootApi = await rootViaOriginApi(input, fetcher.forTag('root', { direct: true })).catch(() => null);
+      if (rootApi && rootApi.uri !== root) {
+        root = rootApi.uri;
         rootInfo = await readPost(root, 'root');
       }
     }
   } else {
-    root = await rootViaOriginApi(input, fetcher.forTag('root', { direct: true }));
+    rootApi = await rootViaOriginApi(input, fetcher.forTag('root', { direct: true }));
+    root = rootApi.uri;
   }
   const rootPost = post(root);
   rootPost.parent = null;
   rootPost.content = rootInfo.content;
   rootPost.published = rootInfo.published;
+  if (rootApi?.uri === root) {
+    rootPost.apiContent = rootApi.content;
+    rootPost.author = acctOf(rootApi, root) ?? rootPost.author;
+  }
 
   // 2. The context owner's list (FEP-7888 / FEP-f228), read with Comunica base.
-  const noAp = { available: false, reason: 'Needs ActivityPub access: set a proxy' };
+  const noAp = { available: false, skipped: true, reason: 'Runs only in Comunica mode' };
   onPhase('context');
   await timed('context', async () => {
     if (!activityPub) return noAp;
@@ -194,7 +200,7 @@ export async function xray(input, opts = {}) {
       if (p.parent === undefined && byId.has(s.in_reply_to_id)) p.parent = byId.get(s.in_reply_to_id);
       p.apiContent ??= s.content;
       p.published ??= s.created_at;
-      if (s.account?.acct) p.author = `@${s.account.acct.includes('@') ? s.account.acct : `${s.account.acct}@${new URL(root).host}`}`;
+      p.author = acctOf(s, root) ?? p.author;
     }
     return { available: true, count: descendants.length };
   });
@@ -236,18 +242,23 @@ export async function xray(input, opts = {}) {
   return assemble({ input, root, rootInfo, posts, strategies, log: fetcher.log, statusOf, activityPub });
 }
 
+const acctOf = (status, root) => {
+  const acct = status.account?.acct;
+  return acct ? `@${acct.includes('@') ? acct : `${acct}@${new URL(root).host}`}` : null;
+};
+
 // Without ActivityPub access, a Mastodon post's REST API still reveals its thread's root.
 async function rootViaOriginApi(input, fetch) {
   const u = new URL(input);
   const id = u.pathname.match(/\/(\d+)\/?$/)?.[1];
-  if (!id) throw new Error('Without a proxy, only Mastodon post links are supported');
+  if (!id) throw new Error('The Mastodon API mode only supports Mastodon post links');
   const res = await fetch(`${u.origin}/api/v1/statuses/${id}/context`, { headers: { accept: 'application/json' } });
   if (!res.ok) throw new Error(`${u.host} answered HTTP ${res.status} for this post`);
   const { ancestors = [] } = await res.json();
-  if (ancestors.length) return ancestors[0].uri;
+  if (ancestors.length) return ancestors[0];
   const self = await fetch(`${u.origin}/api/v1/statuses/${id}`, { headers: { accept: 'application/json' } });
   if (!self.ok) throw new Error(`${u.host} answered HTTP ${self.status} for this post`);
-  return (await self.json()).uri;
+  return self.json();
 }
 
 function assemble({ input, root, rootInfo, posts, strategies, log, statusOf, activityPub }) {

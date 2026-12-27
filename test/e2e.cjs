@@ -2,18 +2,35 @@
 // Needs Playwright and a build: npm run build && node test/e2e.cjs
 // Optional: XRAY_REAL=1 also clicks a real example thread. SHOTS=<dir> saves screenshots.
 const { spawn } = require('node:child_process');
+const http = require('node:http');
+const fs = require('node:fs');
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
 const PORT = 8788;
 const APP = `http://localhost:${PORT}/`;
+// The built app without a proxy, like GitHub Pages.
+const BARE_PORT = 8790;
+const BARE = `http://localhost:${BARE_PORT}/`;
+const DIST = path.join(__dirname, '../dist');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
+const serveDist = () => http.createServer((req, res) => {
+  const p = new URL(req.url, BARE).pathname;
+  const file = path.join(DIST, p === '/' ? 'index.html' : decodeURIComponent(p));
+  fs.readFile(file, (err, body) => {
+    res.statusCode = err || !file.startsWith(DIST) ? 404 : 200;
+    res.setHeader('content-type', TYPES[path.extname(file)] ?? 'application/octet-stream');
+    res.end(err ? '' : body);
+  });
+}).listen(BARE_PORT);
 const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).screenshot({ path: path.join(process.env.SHOTS, `${name}.png`), ...(locator ? {} : { fullPage: false }) });
 
 (async () => {
   const { startMockFediverse } = await import('./mock-fediverse.mjs');
   const mock = await startMockFediverse();
-  const proxy = spawn(process.execPath, [path.join(__dirname, '../scripts/proxy.mjs')], { env: { ...process.env, PORT: String(PORT), XRAY_PROXY_ALLOW_LOCAL: '1' }, stdio: 'ignore' });
+  const proxy = spawn(process.execPath, [path.join(__dirname, '../scripts/proxy.mjs')], { env: { ...process.env, PORT: String(PORT), XRAY_PROXY_ALLOW_LOCAL: '1', XRAY_ALLOWED_ORIGINS: BARE.slice(0, -1) }, stdio: 'ignore' });
+  const bareServer = serveDist();
   await new Promise(r => setTimeout(r, 800));
   const browser = await chromium.launch();
   const errors = [];
@@ -26,6 +43,8 @@ const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).scr
     const examples = await page.$$eval('#examples a.example', els => els.map(e => e.getAttribute('href')));
     assert.equal(examples.length, 3, 'three example threads');
     assert.ok(examples.every(h => h.startsWith('?post=https')), 'examples are shareable links');
+    assert.ok(await page.isChecked('#mode-comunica'), 'Comunica mode is the default');
+    assert.equal(await page.$eval('#mode-note', e => e.classList.contains('warn')), false, 'no proxy warning when a proxy is found');
     await shot(page, 'e2e-home');
     await page.fill('#post-url', mock.bob);
     await page.fill('#instance', mock.A);
@@ -59,6 +78,40 @@ const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).scr
     await page.waitForSelector('#live-result .post:not(.head)', { timeout: 60000 });
     assert.equal(await page.inputValue('#post-url'), mock.bob, 'a shared link runs the X-ray on load');
 
+    const bare = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    bare.on('pageerror', e => errors.push(e.message));
+    await bare.goto(BARE);
+    await bare.waitForSelector('#mode-note.warn');
+    assert.ok(await bare.isChecked('#mode-comunica'), 'Comunica stays the default without a proxy');
+    assert.ok(!(await bare.textContent('#proxy-status')).includes('Could not reach'), 'the implicit localhost probe is not reported');
+    await shot(bare, 'e2e-no-proxy-home');
+    await bare.fill('#post-url', mock.root);
+    await bare.click('#run');
+    await bare.waitForSelector('.need-proxy');
+    await shot(bare, 'e2e-need-proxy', bare.locator('#live'));
+    await bare.click('.need-proxy a[href="#proxy-setting"]');
+    await bare.waitForTimeout(800);
+    assert.ok(Math.abs(await bare.$eval('#proxy-setting', e => e.getBoundingClientRect().top)) < 60, 'an in-page link does not re-run the X-ray');
+    await bare.click('#use-api');
+    await bare.waitForSelector('#live-result .post:not(.head)', { timeout: 30000 });
+    assert.equal(new URL(bare.url()).searchParams.get('mode'), 'api', 'the mode is part of the shared link');
+    assert.ok(await bare.isChecked('#mode-api'), 'the switch shows the mode that ran');
+    const apiRows = await bare.$$eval('#live-result .post:not(.head)', els => els.map(e => e.textContent));
+    assert.equal(apiRows.length, 3, 'root plus the two replies the origin API lists');
+    assert.ok(apiRows[0].includes('Root post by Alice'), 'the root post text comes from the API');
+    assert.equal(await bare.locator('.strat.off', { hasText: 'Not run' }).count(), 2, 'both Comunica views are marked as not run');
+    await shot(bare, 'e2e-api-mode', bare.locator('#live'));
+    await bare.goBack();
+    await bare.waitForSelector('.need-proxy');
+    assert.ok(await bare.isChecked('#mode-comunica'), 'going back restores Comunica mode');
+    await bare.fill('#proxy-url', `${APP}proxy?url=`);
+    await bare.click('#proxy-save');
+    await bare.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('Comunica mode uses'));
+    assert.equal(await bare.$eval('#mode-note', e => e.classList.contains('warn')), false, 'a saved proxy clears the warning');
+    await bare.click('#run');
+    await bare.waitForSelector('#live-result .post:not(.head)', { timeout: 60000 });
+    assert.ok((await bare.textContent('#live-result')).includes('The reply walk reached'), 'Comunica mode runs through a saved proxy');
+
     const findings = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     findings.on('pageerror', e => errors.push(e.message));
     await findings.goto(`${APP}findings.html`);
@@ -80,6 +133,7 @@ const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).scr
   } finally {
     await browser.close();
     proxy.kill();
+    bareServer.close();
     await mock.close();
   }
 })().catch(e => { console.error(e); process.exit(1); });

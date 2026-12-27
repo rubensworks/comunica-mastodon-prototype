@@ -2,41 +2,69 @@ import { xray, QUERIES } from './core/xray.js';
 import { session, signIn, signOut, completeSignIn, resolveViaHome, instanceOrigin } from './auth.js';
 import { $, esc, CATS, REASON_TEXT, renderThread } from './ui.js';
 import { EXAMPLES } from './examples.js';
+import { HOSTED_PROXY } from './config.js';
 
+const REPO = 'https://github.com/rubensworks/comunica-mastodon-prototype';
+const healthy = url => fetch(new URL('/proxy/health', url), { signal: AbortSignal.timeout(5000) }).then(r => r.ok).catch(() => false);
+
+// Comunica mode needs a proxy: Mastodon sends no CORS headers on ActivityPub documents.
 let proxy = '';
+let proxyChecked = false;
 async function detectProxy() {
-  const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-  if (local) {
-    const ok = await fetch(new URL('./proxy/health', location.href)).then(r => r.text()).then(t => t === 'ok').catch(() => false);
-    if (ok) {
-      proxy = new URL('./proxy?url=', location.href).href;
-      $('proxy-url').value = proxy;
-      $('proxy-status').textContent = 'Using the local proxy that serves this page.';
+  const candidates = [
+    /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && ['local', new URL('./proxy?url=', location.href).href],
+    localStorage.getItem('xray:proxy') && ['saved', localStorage.getItem('xray:proxy')],
+    HOSTED_PROXY && ['hosted', HOSTED_PROXY],
+  ].filter(Boolean);
+  for (const [kind, url] of candidates) {
+    if (await healthy(url)) {
+      setProxy(url, kind);
       return;
     }
   }
-  proxy = localStorage.getItem('xray:proxy') ?? '';
-  $('proxy-url').value = proxy;
-  updateProxyStatus();
+  const failed = candidates.filter(([kind]) => kind !== 'local').map(([, u]) => `<code>${esc(u)}</code>`);
+  setProxy('', '', failed.length ? `Could not reach ${failed.join(' or ')}.` : '');
 }
-function updateProxyStatus(msg) {
-  $('proxy-status').innerHTML = msg ?? (proxy
-    ? `Using <code>${esc(proxy)}</code>.`
-    : 'No proxy set, so the home server\u2019s list and the reply walk are skipped: Mastodon sends no CORS headers on ActivityPub documents, so browsers can\u2019t read them from another site. Run <code>npm start</code> from the <a href="https://github.com/rubensworks/comunica-mastodon-prototype">repository</a> and use <code>http://localhost:8787/proxy?url=</code>.');
+function setProxy(url, kind, problem = '') {
+  proxy = url;
+  proxyChecked = true;
+  $('proxy-url').value = kind === 'hosted' ? '' : url;
+  $('proxy-url').placeholder = HOSTED_PROXY || 'http://localhost:8787/proxy?url=';
+  const where = { local: () => 'the local proxy that serves this page', saved: () => `<code>${esc(url)}</code>`, hosted: () => `the hosted proxy at <code>${esc(new URL(url).host)}</code>` }[kind]?.();
+  $('proxy-status').innerHTML = url
+    ? `Comunica mode uses ${where}. It only forwards public ActivityPub and JSON-LD documents.`
+    : `${problem} No proxy is set up, so Comunica mode can\u2019t run. Mastodon sends no CORS headers on ActivityPub documents, so browsers can\u2019t read them from another site. Run <code>npm start</code> from the <a href="${REPO}">repository</a> and use <code>http://localhost:8787/proxy?url=</code>, or host the proxy in <a href="${REPO}/tree/master/proxy"><code>proxy/</code></a>.`;
+  renderMode();
 }
 $('proxy-save').onclick = async () => {
   const value = $('proxy-url').value.trim();
   if (!value) {
-    proxy = '';
     localStorage.removeItem('xray:proxy');
-    return updateProxyStatus();
+    return detectProxy();
   }
-  const ok = await fetch(new URL('/proxy/health', value)).then(r => r.ok).catch(() => false);
-  if (!ok) return updateProxyStatus(`Could not reach <code>${esc(value)}</code>. Is <code>npm run proxy</code> running?`);
-  proxy = value;
+  if (!(await healthy(value))) {
+    $('proxy-status').innerHTML = `Could not reach <code>${esc(value)}</code>. Is <code>npm start</code> running?`;
+    return;
+  }
   localStorage.setItem('xray:proxy', value);
-  updateProxyStatus();
+  setProxy(value, 'saved');
 };
+
+const mode = () => (document.querySelector('input[name=mode]:checked')?.value ?? 'comunica');
+function setMode(value) {
+  $(value === 'api' ? 'mode-api' : 'mode-comunica').checked = true;
+  renderMode();
+}
+function renderMode() {
+  const note = $('mode-note');
+  note.classList.toggle('warn', mode() === 'comunica' && proxyChecked && !proxy);
+  note.innerHTML = mode() === 'api'
+    ? 'Asks the post\u2019s server for the thread through its Mastodon API. Quick, but it only shows what that one server knows, not how the replies are linked across servers.'
+    : proxy || !proxyChecked
+      ? 'Comunica reads each server\u2019s ActivityPub documents in your browser and follows the reply links from server to server, like any anonymous client.'
+      : 'Comunica mode needs a proxy, and none is set up for this page. <a href="#proxy-setting">Set up a proxy</a> or switch to <b>Mastodon API only</b>.';
+}
+document.querySelectorAll('input[name=mode]').forEach(r => { r.onchange = renderMode; });
 
 function updateAuth() {
   const s = session();
@@ -67,8 +95,18 @@ $('sign-out').onclick = async () => {
 const PHASES = [['root', 'Find root'], ['context', 'Home server\u2019s list'], ['walk', 'Walk replies'], ['origin-api', 'Origin API'], ['home', 'Your server'], ['probe', 'Check missing posts']];
 
 const AP_PHASES = new Set(['context', 'walk', 'probe']);
+const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
 async function runLive(url) {
+  const comunica = mode() === 'comunica';
+  if (comunica && !proxy) {
+    $('live-progress').hidden = true;
+    $('live-result').innerHTML = `<div class="notice need-proxy"><p><b>Comunica mode needs a proxy.</b> Mastodon servers don’t let browsers read their ActivityPub documents from another site, and no proxy is set up for this page.</p>
+      <div class="row"><button type="button" id="use-api">Use the Mastodon API instead</button><a class="ghost-link" href="#proxy-setting">Set up a proxy</a></div></div>`;
+    $('use-api').onclick = () => { setMode('api'); start(url); };
+    $('live-result').scrollIntoView({ behavior: smooth(), block: 'start' });
+    return;
+  }
   const s = session();
   const prog = $('live-progress');
   const hosts = new Map();
@@ -78,13 +116,13 @@ async function runLive(url) {
   let frame = 0;
   const paint = () => {
     frame = 0;
-    prog.innerHTML = `<div class="phases">${PHASES.filter(([k]) => (k !== 'home' || s) && (proxy || !AP_PHASES.has(k))).map(([k, l]) => `<span class="${k === phase ? 'on' : done.has(k) ? 'done' : ''}">${l}</span>`).join('')}</div>
+    prog.innerHTML = `<div class="phases">${PHASES.filter(([k]) => (k !== 'home' || s) && (comunica || !AP_PHASES.has(k))).map(([k, l]) => `<span class="${k === phase ? 'on' : done.has(k) ? 'done' : ''}">${l}</span>`).join('')}</div>
       <div class="hosts">${[...hosts].map(([h, v]) => `<span class="host ${v.bad === 401 || v.bad === 403 ? 's401' : v.bad ? 'serr' : ''}" title="${v.n} requests">${esc(h)} ${v.n}</span>`).join('')}</div>
       <div class="counter">${requests} request${requests === 1 ? '' : 's'} to ${hosts.size} server${hosts.size === 1 ? '' : 's'}</div>`;
   };
   const schedule = () => { frame ||= requestAnimationFrame(paint); };
   prog.hidden = false;
-  prog.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  prog.scrollIntoView({ behavior: smooth(), block: 'start' });
   $('live-result').innerHTML = '';
   $('run').disabled = true;
   $('examples').classList.add('busy');
@@ -92,7 +130,7 @@ async function runLive(url) {
   try {
     const result = await xray(url, {
       proxy,
-      activityPub: !!proxy,
+      activityPub: comunica,
       home: s,
       onPhase: p => { done.add(phase); phase = p; schedule(); },
       onRequest: (entry, stage) => {
@@ -134,10 +172,13 @@ async function runLive(url) {
 }
 
 // A run is reflected in the address bar, so every result can be shared as a link.
+const linkFor = url => `${location.pathname}?${new URLSearchParams({ post: url, ...(mode() === 'api' ? { mode: 'api' } : {}) })}`;
+let lastRun = {};
 function start(url, { push = true } = {}) {
   if ($('run').disabled) return;
+  lastRun = { url, mode: mode() };
   $('post-url').value = url;
-  const target = `${location.pathname}?${new URLSearchParams({ post: url })}`;
+  const target = linkFor(url);
   if (push && location.search !== target.slice(location.pathname.length)) history.pushState(null, '', target);
   runLive(url);
 }
@@ -158,9 +199,14 @@ function renderExamples() {
   };
 }
 
+// Also fires for in-page #links, which must not re-run the X-ray.
 addEventListener('popstate', () => {
-  const url = new URLSearchParams(location.search).get('post');
-  if (url && url !== $('post-url').value) start(url, { push: false });
+  const params = new URLSearchParams(location.search);
+  const url = params.get('post');
+  const m = params.get('mode') === 'api' ? 'api' : 'comunica';
+  if (!url || (url === lastRun.url && m === lastRun.mode)) return;
+  setMode(m);
+  start(url, { push: false });
 });
 
 function renderHow() {
@@ -179,6 +225,7 @@ function renderHow() {
   };
 }
 
+setMode(new URLSearchParams(location.search).get('mode'));
 renderExamples();
 renderHow();
 updateAuth();
@@ -190,7 +237,7 @@ completeSignIn().then(async r => {
   await ready;
   if (r?.pendingUrl) {
     $('post-url').value = url;
-    history.replaceState(null, '', `${location.pathname}?${new URLSearchParams({ post: url })}`);
+    history.replaceState(null, '', linkFor(url));
   } else {
     start(url, { push: false });
   }

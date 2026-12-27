@@ -35,7 +35,7 @@ export function renderThread(el, t, { onViaHome } = {}) {
   const strat = c => {
     const s = t.strategies[c.strat];
     if (!s) return '';
-    if (!s.available) return `<div class="strat off"><h3>${c.label}</h3><b>Not available</b><small>${esc(s.reason)}</small></div>`;
+    if (!s.available) return `<div class="strat off"><h3>${c.label}</h3><b>${s.skipped ? 'Not run' : 'Not available'}</b><small>${esc(s.reason)}</small></div>`;
     const extra = c.strat === 'walk' ? `, ${s.hosts} servers` : '';
     return `<div class="strat"><h3>${c.label}</h3><b>${s.count}</b><small>replies \u00b7 ${s.requests} request${s.requests === 1 ? '' : 's'}${extra} \u00b7 ${(s.ms / 1000).toFixed(1)} s</small></div>`;
   };
@@ -63,7 +63,7 @@ export function renderThread(el, t, { onViaHome } = {}) {
     <h2>${esc(t.title)}</h2>
     <p>${t.rootStatus === 200
       ? `The reply walk reached <b>${walked} of ${replies.length}</b> known replies. ${signed} sit on servers that require signed requests.`
-      : t.activityPub === false ? 'ActivityPub was not read, so only the origin API and your server are shown.'
+      : t.activityPub === false ? 'Mastodon API only: these are the replies the root post\u2019s own server lists. Switch to Comunica mode to see which of them each server\u2019s ActivityPub documents reveal.'
       : `The root post answered HTTP ${esc(t.rootStatus)}, so neither the walk nor the home server\u2019s list could start.`}
       ${t.software ? `Root server runs ${esc(t.software)}.` : ''}</p>
     <div class="strats">${cols.map(strat).join('')}</div>

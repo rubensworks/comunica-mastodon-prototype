@@ -6,7 +6,12 @@ Which fediverse servers know which replies in a Mastodon thread? Thread X-ray an
 
 ## What it does
 
-Paste a link to any public post, or pick one of the examples. The X-ray finds the thread's root and compares four views of the thread:
+Paste a link to any public post, or pick one of the examples, and choose a mode:
+
+- **Comunica** (default): Comunica reads each server's ActivityPub documents and follows the reply links across servers. Needs a proxy, see below.
+- **Mastodon API only**: asks the post's own server through its REST API. Works without a proxy, but shows only what that one server knows.
+
+The X-ray finds the thread's root and compares four views of the thread:
 
 | View | How | Engine |
 | --- | --- | --- |
@@ -17,7 +22,7 @@ Paste a link to any public post, or pick one of the examples. The X-ray finds th
 
 Each post the walk missed is then checked on its own server to explain why: the server needs signed requests, the post is deleted, an ancestor was unreachable, or no parent listed it.
 
-Every run updates the address bar (`?post=<link>`), so a result can be shared as a link. The SPARQL queries are shown on the page under "How it works". The examples are listed in `src/examples.js`.
+Every run updates the address bar (`?post=<link>`, plus `&mode=api` in API mode), so a result can be shared as a link. The SPARQL queries are shown on the page under "How it works". The examples are listed in `src/examples.js`.
 
 ## Findings
 
@@ -28,18 +33,18 @@ The [findings page](https://rubensworks.github.io/comunica-mastodon-prototype/fi
 - The root server's `context` collection lists a whole thread in about 1 request. Walking `replies` collections takes about 67.
 - Across the 27 threads that had a `context` collection, the walk found only 1 reply the collection missed.
 
-## Why live mode needs a proxy
+## Why Comunica mode needs a proxy
 
-Mastodon sends CORS headers on its REST API, but not on ActivityPub documents such as statuses, `replies` and `contexts`. A browser cannot read those directly. Without a proxy, the live page runs only the Origin API and Your server views.
+Mastodon sends CORS headers on its REST API, but not on ActivityPub documents such as statuses, `replies` and `contexts`. A browser cannot read those directly, so Comunica mode goes through a proxy. The page uses, in this order: the local proxy that serves it, a proxy URL saved on the page, or the hosted proxy set in `src/config.js`. Without any of them, Comunica mode explains this and offers the Mastodon API mode instead.
 
-To run every view locally:
+[`proxy/`](proxy/) holds the proxy as a Cloudflare Worker, with deploy steps. To run every view locally instead:
 
 ```sh
 npm ci
 npm start   # builds the app and serves it, plus a proxy, on http://localhost:8787
 ```
 
-The page detects the local proxy automatically. The proxy only forwards to public `https` hosts, only answers the origins in its allowlist (`XRAY_ALLOWED_ORIGINS` adds more), and identifies itself with a generic user agent (`XRAY_USER_AGENT` changes it). On the GitHub Pages site, you can paste the URL of a proxy you run, such as `http://localhost:8787/proxy?url=`.
+The page detects the local proxy automatically. The local proxy runs the same code as the Worker: it only forwards to public `https` hosts, only passes on JSON, only answers the origins in its allowlist (`XRAY_ALLOWED_ORIGINS` adds more), and identifies itself with a generic user agent (`XRAY_USER_AGENT` changes it). On the GitHub Pages site, you can paste the URL of a proxy you run, such as `http://localhost:8787/proxy?url=`.
 
 ## Signing in
 
@@ -53,8 +58,8 @@ Signing in is optional. The page registers an app on your server with the scopes
 ```sh
 npm run dev       # Vite dev server on :5173; for live mode, also run `npm run proxy`
                   # and paste http://localhost:8787/proxy?url= as the proxy URL
-npm test          # core logic against a mock fediverse in Node
-npm run build && npm run e2e   # Playwright: mock sign-in, live run, fetch via your server, sign out
+npm test          # core logic against a mock fediverse, and the proxy
+npm run build && npm run e2e   # Playwright: both modes, with and without a proxy, mock sign-in, sign out
 ```
 
 `npm run e2e` takes `XRAY_REAL=1`, which also runs one of the examples against the real fediverse, and `SHOTS=<dir>`, which saves screenshots.

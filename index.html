@@ -27,6 +27,16 @@
         <input id="post-url" type="url" required placeholder="https://mastodon.social/@user/1234567890" autocomplete="off">
         <button id="run" type="submit">Run X-ray</button>
       </div>
+      <fieldset class="mode">
+        <legend>How to read the thread</legend>
+        <div class="seg">
+          <input type="radio" name="mode" id="mode-comunica" value="comunica" checked>
+          <label for="mode-comunica"><b>Comunica</b><span>Follow ActivityPub links across servers</span></label>
+          <input type="radio" name="mode" id="mode-api" value="api">
+          <label for="mode-api"><b>Mastodon API only</b><span>Ask the post&rsquo;s own server</span></label>
+        </div>
+        <p id="mode-note" class="mode-note" aria-live="polite"></p>
+      </fieldset>
     </form>
     <p class="examples-title">Or try an example</p>
     <div class="examples" id="examples"></div>
@@ -49,13 +59,13 @@
           </form>
           <button id="sign-out" type="button" class="ghost" hidden>Sign out</button>
         </div>
-        <div class="setting">
-          <h2>ActivityPub access</h2>
+        <div class="setting" id="proxy-setting">
+          <h2>Proxy for Comunica mode</h2>
           <p id="proxy-status" class="muted"></p>
           <label for="proxy-url">Proxy URL</label>
           <div class="row">
             <input id="proxy-url" type="url" placeholder="http://localhost:8787/proxy?url=" autocomplete="off">
-            <button id="proxy-save" type="button" class="ghost">Use proxy</button>
+            <button id="proxy-save" type="button" class="ghost">Save</button>
           </div>
         </div>
       </div>

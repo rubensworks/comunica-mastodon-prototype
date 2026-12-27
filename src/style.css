@@ -133,3 +133,23 @@ label { display: block; font-size: 14px; font-weight: 500; margin: 8px 0 4px; }
 .setting h2 { font-size: 18px; margin: 18px 0 8px; }
 .setting h2 .muted { font-weight: 400; }
 .cta { margin-top: 26px; font-weight: 500; }
+.mode { border: 0; padding: 0; margin: 14px 0 0; }
+.mode legend { padding: 0; font-size: 14px; font-weight: 500; margin-bottom: 6px; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 12px; background: color-mix(in srgb, var(--bg) 10%, transparent); border: 1px solid color-mix(in srgb, var(--bg) 25%, transparent); }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label { margin: 0; display: flex; flex-direction: column; gap: 1px; padding: 10px 14px; border-radius: 9px; cursor: pointer; font-weight: 400; }
+.seg label b { font-size: 16px; }
+.seg label span { font-size: 13px; opacity: .8; }
+.seg label:hover { background: color-mix(in srgb, var(--bg) 12%, transparent); }
+.seg input:checked + label { background: var(--bg); color: var(--ink); }
+.seg input:checked + label b::before { content: "\2713\00a0"; color: var(--acc); }
+.seg input:focus-visible + label { outline: 3px solid var(--acc); outline-offset: 2px; }
+.mode-note { margin: 8px 0 0; font-size: 14px; opacity: .9; max-width: 72ch; }
+.mode-note.warn { opacity: 1; padding: 8px 12px; border-radius: 8px; background: light-dark(#ffe2d3, #3a1d10); color: light-dark(#5c1d00, #ffd3bd); }
+.top .mode-note.warn a { color: inherit; }
+.notice .row { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-top: 10px; }
+.ghost-link { font-weight: 500; }
+@media (max-width: 760px) {
+  .seg label { padding: 8px 10px; }
+  .seg label b { font-size: 15px; }
+}
