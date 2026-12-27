@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Findings · Thread X-ray</title>
+<meta name="description" content="How much of a fediverse thread an anonymous client reaches by following ActivityPub reply links, measured on 37 trending threads with Comunica.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+<header class="band top">
+  <div class="wrap">
+    <nav class="nav">
+      <a href="./" class="brand">Thread X-ray</a>
+      <a href="./findings.html" aria-current="page">Findings</a>
+      <a href="./#how">How it works</a>
+      <a href="https://github.com/rubensworks/comunica-mastodon-prototype">Source</a>
+    </nav>
+    <h1 id="headline">Recorded findings</h1>
+    <p class="lede" id="lede">Loading recorded threads…</p>
+    <div class="figs" id="figs"></div>
+    <p class="cta"><a href="./">Run the X-ray on a thread of your own</a></p>
+  </div>
+</header>
+
+<main>
+  <section class="band" id="findings">
+    <div class="wrap">
+      <h2 id="findings-title">Recorded threads</h2>
+      <p id="findings-note" class="muted"></p>
+      <div class="key" id="key"></div>
+      <div class="bars" id="bars"></div>
+    </div>
+  </section>
+
+  <section class="band alt" id="detail-band" hidden>
+    <div class="wrap" id="detail"></div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <h2>Privacy</h2>
+      <p>Recorded threads keep only thread structure, plus the names of the eight large servers whose trends were sampled. Other servers are shown as numbered pseudonyms, and there are no usernames, links or text.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="band foot">
+  <div class="wrap">
+    <p>A <a href="https://comunica.dev/">Comunica</a> prototype. Source and collector script on <a href="https://github.com/rubensworks/comunica-mastodon-prototype">GitHub</a>.</p>
+  </div>
+</footer>
+
+<script type="module" src="./src/findings.js"></script>
+</body>
+</html>

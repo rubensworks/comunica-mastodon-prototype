@@ -4,16 +4,9 @@ Which fediverse servers know which replies in a Mastodon thread? Thread X-ray an
 
 **Live page:** https://rubensworks.github.io/comunica-mastodon-prototype/
 
-## What it shows
+## What it does
 
-**Recorded findings.** 37 threads sampled from the trending posts of eight large servers on 2026-12-27:
-
-- Following `replies` links anonymously reached 71% of 542 replies.
-- 19% sat on 72 servers that refuse unsigned requests (authorized fetch). In 10 of the 37 threads, the root post itself needs a signed request.
-- The root server's `context` collection lists a whole thread in about 1 request. Walking `replies` collections takes about 67.
-- Across the 27 threads that had a `context` collection, the walk found only 1 reply the collection missed.
-
-**Live mode.** Paste any post link. The X-ray finds the thread's root and compares four views of the thread:
+Paste a link to any public post, or pick one of the examples. The X-ray finds the thread's root and compares four views of the thread:
 
 | View | How | Engine |
 | --- | --- | --- |
@@ -24,7 +17,16 @@ Which fediverse servers know which replies in a Mastodon thread? Thread X-ray an
 
 Each post the walk missed is then checked on its own server to explain why: the server needs signed requests, the post is deleted, an ancestor was unreachable, or no parent listed it.
 
-The SPARQL queries are shown on the page under "How it works".
+Every run updates the address bar (`?post=<link>`), so a result can be shared as a link. The SPARQL queries are shown on the page under "How it works". The examples are listed in `src/examples.js`.
+
+## Findings
+
+The [findings page](https://rubensworks.github.io/comunica-mastodon-prototype/findings.html) shows 37 threads sampled from the trending posts of eight large servers on 2026-12-27:
+
+- Following `replies` links anonymously reached 71% of 542 replies.
+- 19% sat on 72 servers that refuse unsigned requests (authorized fetch). In 10 of the 37 threads, the root post itself needs a signed request.
+- The root server's `context` collection lists a whole thread in about 1 request. Walking `replies` collections takes about 67.
+- Across the 27 threads that had a `context` collection, the walk found only 1 reply the collection missed.
 
 ## Why live mode needs a proxy
 
@@ -55,7 +57,7 @@ npm test          # core logic against a mock fediverse in Node
 npm run build && npm run e2e   # Playwright: mock sign-in, live run, fetch via your server, sign out
 ```
 
-`npm run e2e` takes `XRAY_REAL_URL=<post link>`, which adds a live run against the real fediverse, and `SHOTS=<dir>`, which saves screenshots.
+`npm run e2e` takes `XRAY_REAL=1`, which also runs one of the examples against the real fediverse, and `SHOTS=<dir>`, which saves screenshots.
 
 `npm run collect` records new threads into `public/data/threads.json`. It samples trending posts, runs the X-ray on one thread at a time with pauses in between, and keeps only thread structure. Servers other than the eight trend sources are renamed to numbered pseudonyms. Usernames, links and post text are never stored.
 
@@ -64,5 +66,5 @@ npm run build && npm run e2e   # Playwright: mock sign-in, live run, fetch via y
 Things this prototype ran into:
 
 - In browsers, Comunica cuts its `Accept` header to 128 bytes (`maxAcceptHeaderLengthBrowser`) and ends it with `*/*;q=0.1`. Rails treats any `Accept` header containing `, */*` as a browser and serves HTML, so Mastodon returns its web page instead of ActivityStreams. `src/core/fetcher.js` replaces the header with `application/activity+json` for document requests.
-- In link traversal 0.8.0, the nested path `(as:replies/as:first/as:next*/as:items)+` fails with "operation type nodes"; the base engine handles it. The X-ray uses the alternative path above.
+- In link traversal 0.8.0 with current base packages, the nested path `(as:replies/as:first/as:next*/as:items)+` fails with "operation type nodes", because link traversal's config predates base's `actor-query-operation-nodes`. The X-ray uses the alternative path above. A fix is on the `claude/mastodon-traversal-fixes` branch of comunica-feature-link-traversal.
 - Property paths do not stream results during traversal, so the walk only shows results at the end.

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Thread X-ray</title>
-<meta name="description" content="See which fediverse servers know which replies in a thread. Comunica queries each server's ActivityPub documents directly and compares the reply walk with the list kept by the thread's home server.">
+<meta name="description" content="Paste a Mastodon post and see which fediverse servers know which replies in its thread. Comunica reads each server's ActivityPub documents from your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -14,55 +14,31 @@
 <header class="band top">
   <div class="wrap">
     <nav class="nav">
-      <a href="#findings" class="brand">Thread X-ray</a>
-      <a href="#findings">Findings</a>
-      <a href="#live">Try a thread</a>
+      <a href="./" class="brand" aria-current="page">Thread X-ray</a>
+      <a href="./findings.html">Findings</a>
       <a href="#how">How it works</a>
       <a href="https://github.com/rubensworks/comunica-mastodon-prototype">Source</a>
     </nav>
-    <h1 id="headline">No single server sees a whole fediverse thread</h1>
-    <p class="lede" id="lede">A thread's replies live on many servers. This prototype uses <a href="https://comunica.dev/">Comunica</a> to read each server's ActivityPub documents directly, and compares two ways of finding replies: walking every post's <code>replies</code> collection, and reading the list kept by the thread's home server.</p>
-    <div class="figs" id="figs"></div>
+    <h1>Which servers know which replies?</h1>
+    <p class="lede">A Mastodon thread is spread over many servers, and none of them sees all of it. Paste a public post: <a href="https://comunica.dev/">Comunica</a> reads each server&rsquo;s ActivityPub documents from your browser and shows who knows which reply.</p>
+    <form id="live-form" class="live-form">
+      <label for="post-url">Post link</label>
+      <div class="row">
+        <input id="post-url" type="url" required placeholder="https://mastodon.social/@user/1234567890" autocomplete="off">
+        <button id="run" type="submit">Run X-ray</button>
+      </div>
+    </form>
+    <p class="examples-title">Or try an example</p>
+    <div class="examples" id="examples"></div>
   </div>
 </header>
 
 <main>
-  <section class="band" id="findings">
-    <div class="wrap">
-      <h2 id="findings-title">Recorded threads</h2>
-      <p id="findings-note" class="muted">Loading recorded threads…</p>
-      <div class="key" id="key"></div>
-      <div class="bars" id="bars"></div>
-    </div>
-  </section>
-
-  <section class="band alt" id="detail-band" hidden>
-    <div class="wrap" id="detail"></div>
-  </section>
-
   <section class="band" id="live">
     <div class="wrap">
-      <h2>Try a thread</h2>
-      <p>Paste the link to any public post. The X-ray finds the root of its thread and runs every strategy from your browser. Nothing is stored.</p>
-      <form id="live-form" class="live-form">
-        <label for="post-url">Post link</label>
-        <div class="row">
-          <input id="post-url" type="url" required placeholder="https://mastodon.social/@user/1234567890" autocomplete="off">
-          <button id="run" type="submit">Run X-ray</button>
-        </div>
-      </form>
       <div class="settings">
         <div class="setting">
-          <h3>ActivityPub access</h3>
-          <p id="proxy-status" class="muted"></p>
-          <label for="proxy-url">Proxy URL</label>
-          <div class="row">
-            <input id="proxy-url" type="url" placeholder="http://localhost:8787/proxy?url=" autocomplete="off">
-            <button id="proxy-save" type="button" class="ghost">Use proxy</button>
-          </div>
-        </div>
-        <div class="setting">
-          <h3>Your Mastodon account (optional)</h3>
+          <h2>Your Mastodon account <span class="muted">(optional)</span></h2>
           <p id="auth-status" class="muted"></p>
           <form id="auth-form">
             <label for="instance">Your server</label>
@@ -72,6 +48,15 @@
             </div>
           </form>
           <button id="sign-out" type="button" class="ghost" hidden>Sign out</button>
+        </div>
+        <div class="setting">
+          <h2>ActivityPub access</h2>
+          <p id="proxy-status" class="muted"></p>
+          <label for="proxy-url">Proxy URL</label>
+          <div class="row">
+            <input id="proxy-url" type="url" placeholder="http://localhost:8787/proxy?url=" autocomplete="off">
+            <button id="proxy-save" type="button" class="ghost">Use proxy</button>
+          </div>
         </div>
       </div>
       <div id="live-progress" class="progress" hidden></div>
@@ -94,7 +79,9 @@
           <h3>Why posts go missing</h3>
           <ul id="reason-list"></ul>
           <h3>Privacy</h3>
-          <p>Recorded threads keep only thread structure, plus the names of the eight large servers whose trends were sampled. Other servers are shown as numbered pseudonyms, and there are no usernames, links or text. Live mode runs in your browser and stores nothing. A sign-in token stays in this browser and is only sent to your own server.</p>
+          <p>The X-ray runs in your browser and stores nothing. A sign-in token stays in this browser and is only sent to your own server.</p>
+          <h3>Findings</h3>
+          <p>What does an anonymous client reach in a typical thread? See the <a href="./findings.html">recorded findings</a> for trending threads on eight large servers.</p>
         </div>
         <div>
           <h3>The queries</h3>
@@ -107,10 +94,10 @@
 
 <footer class="band foot">
   <div class="wrap">
-    <p>A <a href="https://comunica.dev/">Comunica</a> prototype. Source and collector script on <a href="https://github.com/rubensworks/comunica-mastodon-prototype">GitHub</a>.</p>
+    <p>A <a href="https://comunica.dev/">Comunica</a> prototype. Source on <a href="https://github.com/rubensworks/comunica-mastodon-prototype">GitHub</a>.</p>
   </div>
 </footer>
 
-<script type="module" src="./src/main.js"></script>
+<script type="module" src="./src/app.js"></script>
 </body>
 </html>
