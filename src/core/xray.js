@@ -1,6 +1,9 @@
 import { QueryEngine as BaseEngine } from '@comunica/query-sparql';
 import { QueryEngine as TraversalEngine } from '@comunica/query-sparql-link-traversal';
 import { createFetcher } from './fetcher.js';
+import { reasonFor } from './reasons.js';
+
+export { reasonFor, REASONS } from './reasons.js';
 
 const PREFIX = 'PREFIX as: <https://www.w3.org/ns/activitystreams#>\nPREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>\n';
 
@@ -36,7 +39,7 @@ export const QUERIES = {
 }`,
 };
 
-const MASTODON_STATUS = /\/statuses\/(\d+)$/;
+const MASTODON_STATUS = /\/(?:statuses|@[^/]+)\/(\d+)$/;
 
 export function authorOf(url) {
   try {
@@ -98,11 +101,23 @@ export async function xray(input, opts = {}) {
     root = ids.find(r => r.id === input)?.id ?? ids[0]?.id ?? input;
     rootInfo = await readPost(root, 'root');
     if (rootInfo.status === null) rootInfo.status = statusOf(input);
+    let blocked = rootInfo.status !== 200;
     for (let hops = 0; rootInfo.parent && hops < 25; hops++) {
       const up = await readPost(rootInfo.parent, 'root');
-      if (up.status !== 200) break;
+      if (up.status !== 200) {
+        blocked = true;
+        break;
+      }
       root = rootInfo.parent;
       rootInfo = up;
+    }
+    // A server that requires signed requests hides the way up, but its Mastodon API may still name the root.
+    if (blocked) {
+      const viaApi = await rootViaOriginApi(input, fetcher.forTag('root', { direct: true })).catch(() => null);
+      if (viaApi && viaApi !== root) {
+        root = viaApi;
+        rootInfo = await readPost(root, 'root');
+      }
     }
   } else {
     root = await rootViaOriginApi(input, fetcher.forTag('root', { direct: true }));
@@ -261,19 +276,6 @@ function assemble({ input, root, rootInfo, posts, strategies, log, statusOf, act
 }
 
 // Why did (or didn't) the anonymous replies walk find this post? Works on live and recorded posts.
-export function reasonFor(p, parentOf, rootReadable) {
-  if (p.inWalk) return 'walk';
-  if (p.status === 401 || p.status === 403) return 'signed-fetch';
-  if (p.status === 404 || p.status === 410) return 'gone';
-  if (p.status === -1 || p.status >= 500) return 'error';
-  if (!rootReadable) return 'parent-unreachable';
-  if (p.parent === undefined || p.parent === null && p.depth !== 0) return 'unknown';
-  for (let a = parentOf(p), i = 0; a && a.reason !== 'root' && a.parent !== -1 && i < 50; a = parentOf(a), i++) {
-    if (!a.inWalk) return 'parent-unreachable';
-  }
-  return 'not-listed';
-}
-
 // Depth-first order from the root; posts whose parent is unknown go last.
 function order(list, root) {
   const kids = new Map();
@@ -294,15 +296,3 @@ function order(list, root) {
   for (const p of list) if (!seen.has(p.url)) visit(p);
   return out;
 }
-
-export const REASONS = {
-  walk: 'Found by the replies walk',
-  'signed-fetch': 'Server requires signed requests',
-  'parent-unreachable': 'An ancestor was unreachable',
-  gone: 'Deleted',
-  error: 'Server error or timeout',
-  'not-listed': 'Not listed by its parent\u2019s server',
-  unknown: 'Position unknown',
-  unchecked: 'Not checked without a proxy',
-  root: 'Root post',
-};

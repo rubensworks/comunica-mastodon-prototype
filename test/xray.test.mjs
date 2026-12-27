@@ -24,6 +24,15 @@ test('classifies every post of the mock thread', async t => {
   assert.deepEqual(r.posts.map(p => p.url), [m.root, m.bob, m.dan, m.carol], 'depth-first thread order');
 });
 
+test('finds the root through the Mastodon API when the start post needs signed requests', async t => {
+  const m = await startMockFediverse();
+  t.after(() => m.close());
+  const r = await xray(`${m.C}/@carol/3`, { timeoutMs: 5000 });
+  assert.equal(r.root, m.root);
+  assert.equal(r.strategies.walk.count, 2);
+  assert.equal(r.strategies['origin-api'].count, 2);
+});
+
 test('adds the signed-in home server view', async t => {
   const m = await startMockFediverse();
   t.after(() => m.close());

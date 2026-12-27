@@ -47,7 +47,10 @@ export async function startMockFediverse() {
     const body = req.method === 'POST' ? await readBody(req) : null;
     const authed = state.tokens.has((req.headers.authorization ?? '').replace('Bearer ', ''));
 
-    if (which === 'C') return json(res, 401, { error: 'Request not signed' });
+    if (which === 'C') {
+      if (pathname === '/api/v1/statuses/3/context') return json(res, 200, { ancestors: [status('1', root, null, 'Root post by Alice', 'alice')], descendants: [] });
+      return json(res, 401, { error: 'Request not signed' });
+    }
     if (docs[full]) {
       res.setHeader('cache-control', 'max-age=180, public');
       return json(res, 200, docs[full], 'application/activity+json');
