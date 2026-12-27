@@ -1,0 +1,27 @@
+{
+  "name": "comunica-mastodon-prototype",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Thread X-ray: see which fediverse servers know which replies, using Comunica over ActivityPub",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "start": "vite build && node scripts/proxy.mjs",
+    "proxy": "node scripts/proxy.mjs",
+    "collect": "node scripts/collect.mjs",
+    "test": "node --test test/*.test.mjs",
+    "e2e": "node test/e2e.cjs"
+  },
+  "dependencies": {
+    "@comunica/query-sparql": "^5.6.1",
+    "@comunica/query-sparql-link-traversal": "^0.8.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.6",
+    "vite-plugin-node-polyfills": "^0.28.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

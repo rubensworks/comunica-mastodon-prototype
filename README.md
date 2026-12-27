@@ -1,0 +1,68 @@
+# Thread X-ray
+
+Which fediverse servers know which replies in a Mastodon thread? Thread X-ray answers that from the browser, by querying ActivityPub data as RDF with [Comunica](https://comunica.dev/).
+
+**Live page:** https://rubensworks.github.io/comunica-mastodon-prototype/
+
+## What it shows
+
+**Recorded findings.** 37 threads sampled from the trending posts of eight large servers on 2026-12-27:
+
+- Following `replies` links anonymously reached 71% of 542 replies.
+- 19% sat on 72 servers that refuse unsigned requests (authorized fetch). In 10 of the 37 threads, the root post itself needs a signed request.
+- The root server's `context` collection lists a whole thread in about 1 request. Walking `replies` collections takes about 67.
+- Across the 27 threads that had a `context` collection, the walk found only 1 reply the collection missed.
+
+**Live mode.** Paste any post link. The X-ray finds the thread's root and compares four views of the thread:
+
+| View | How | Engine |
+| --- | --- | --- |
+| Home server's list | The thread's `context` collection ([FEP-7888](https://w3id.org/fep/7888), [FEP-f228](https://w3id.org/fep/f228)) on the root's server | Comunica |
+| Reply walk | `<root> (as:replies\|as:first\|as:next\|as:items)+ ?reply` across all servers | Comunica link traversal |
+| Origin API | Mastodon's `/api/v1/statuses/:id/context`, plain JSON | `fetch` |
+| Your server | Optional: what your own server knows after signing in | `fetch` |
+
+Each post the walk missed is then checked on its own server to explain why: the server needs signed requests, the post is deleted, an ancestor was unreachable, or no parent listed it.
+
+The SPARQL queries are shown on the page under "How it works".
+
+## Why live mode needs a proxy
+
+Mastodon sends CORS headers on its REST API, but not on ActivityPub documents such as statuses, `replies` and `contexts`. A browser cannot read those directly. Without a proxy, the live page runs only the Origin API and Your server views.
+
+To run every view locally:
+
+```sh
+npm ci
+npm start   # builds the app and serves it, plus a proxy, on http://localhost:8787
+```
+
+The page detects the local proxy automatically. The proxy only forwards to public `https` hosts, only answers the origins in its allowlist (`XRAY_ALLOWED_ORIGINS` adds more), and identifies itself with a generic user agent (`XRAY_USER_AGENT` changes it). On the GitHub Pages site, you can paste the URL of a proxy you run, such as `http://localhost:8787/proxy?url=`.
+
+## Signing in
+
+Signing in is optional. The page registers an app on your server with the scopes `read:search read:statuses` and uses PKCE. The token stays in your browser's `localStorage`, and signing out revokes it. Your server then:
+
+- adds its own view of the thread;
+- fetches replies that need signed requests, through `/api/v2/search?resolve=true`. Your server signs those requests, so no keys are ever in the browser.
+
+## Development
+
+```sh
+npm run dev       # Vite dev server on :5173; for live mode, also run `npm run proxy`
+                  # and paste http://localhost:8787/proxy?url= as the proxy URL
+npm test          # core logic against a mock fediverse in Node
+npm run build && npm run e2e   # Playwright: mock sign-in, live run, fetch via your server, sign out
+```
+
+`npm run e2e` takes `XRAY_REAL_URL=<post link>`, which adds a live run against the real fediverse, and `SHOTS=<dir>`, which saves screenshots.
+
+`npm run collect` records new threads into `public/data/threads.json`. It samples trending posts, runs the X-ray on one thread at a time with pauses in between, and keeps only thread structure. Servers other than the eight trend sources are renamed to numbered pseudonyms. Usernames, links and post text are never stored.
+
+## Notes for Comunica
+
+Things this prototype ran into:
+
+- In browsers, Comunica cuts its `Accept` header to 128 bytes (`maxAcceptHeaderLengthBrowser`) and ends it with `*/*;q=0.1`. Rails treats any `Accept` header containing `, */*` as a browser and serves HTML, so Mastodon returns its web page instead of ActivityStreams. `src/core/fetcher.js` replaces the header with `application/activity+json` for document requests.
+- In link traversal 0.8.0, the nested path `(as:replies/as:first/as:next*/as:items)+` fails with "operation type nodes"; the base engine handles it. The X-ray uses the alternative path above.
+- Property paths do not stream results during traversal, so the walk only shows results at the end.
