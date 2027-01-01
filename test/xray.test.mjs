@@ -25,6 +25,24 @@ test('classifies every post of the mock thread', async t => {
   assert.deepEqual(r.log.filter(e => e.host === 'www.w3.org'), [], 'the ActivityStreams context is bundled, not fetched');
 });
 
+test('reports the root, then each reply while the walk is still running', async t => {
+  const m = await startMockFediverse();
+  t.after(() => m.close());
+  const events = [];
+  let phase = '';
+  await xray(m.bob, {
+    timeoutMs: 5000,
+    onPhase: p => { phase = p; },
+    onRoot: p => events.push(['root', p.url, phase]),
+    onReply: p => events.push(['reply', p.url, phase, p.parent, typeof p.walkMs]),
+  });
+  assert.deepEqual(events[0], ['root', m.root, 'root']);
+  const replies = events.filter(e => e[0] === 'reply');
+  assert.deepEqual([...new Set(replies.map(e => e[1]))].sort(), [m.bob, m.dan].sort());
+  assert.ok(replies.every(e => e[2] === 'walk' && e[4] === 'number'), 'reported during the walk, with an arrival time');
+  assert.equal(replies.find(e => e[1] === m.dan)[3], m.bob, 'parent known when reported');
+});
+
 test('finds the root through the Mastodon API when the start post needs signed requests', async t => {
   const m = await startMockFediverse();
   t.after(() => m.close());

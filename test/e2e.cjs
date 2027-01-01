@@ -57,18 +57,21 @@ const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).scr
     assert.equal(mock.state.apps, 1, 'app registered once');
 
     await page.click('#run');
-    await page.waitForSelector('#live-result .post:not(.head)', { timeout: 60000 });
+    await page.waitForSelector('.feed-summary .strats', { timeout: 60000 });
     assert.equal(new URL(page.url()).searchParams.get('post'), mock.bob, 'the run is reflected in the address bar');
-    const rows = await page.$$eval('#live-result .post:not(.head)', els => els.map(e => e.textContent));
+    const rows = await page.$$eval('.toot', els => els.map(e => e.textContent));
     assert.equal(rows.length, 4, 'root plus three replies');
-    assert.ok(rows.some(r => r.includes('Dan replies to Bob') && r.includes('Walked')), 'Dan found by the walk');
+    assert.ok(rows[0].includes('Root post by Alice'), 'the root post comes first');
+    assert.ok(rows.some(r => r.includes('Dan replies to Bob') && r.includes('Walked') && /after \d+\.\d s/.test(r)), 'Dan found by the walk, with its arrival time');
     assert.ok(rows.some(r => r.includes('carol') && r.includes('Signed fetch only')), 'Carol behind signed fetch');
-    assert.ok(await page.isVisible('text=Your server'), 'home server column shown');
+    assert.equal(await page.locator('.toot.missing').count(), 1, 'only Carol is greyed out');
+    assert.match(await page.textContent('.feed-stats'), /The walk found 2 replies/);
+    assert.ok(await page.isVisible('.known >> text=Your server'), 'home server view shown on each card');
     await shot(page, 'e2e-mock-before', page.locator('#live'));
 
     await page.click('#via-home');
     await page.waitForSelector('.via-tag', { timeout: 15000 });
-    const carol = await page.$eval('#live-result .post:has(.via-tag)', e => e.textContent);
+    const carol = await page.$eval('.toot:has(.via-tag)', e => e.textContent);
     assert.ok(carol.includes('(fetched by your server)'), 'Carol\'s text now comes from the home server');
     await shot(page, 'e2e-mock-after', page.locator('#live'));
 
@@ -77,7 +80,7 @@ const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).scr
     assert.equal(mock.state.tokens.size, 0, 'token revoked on sign-out');
 
     await page.goto(`${APP}?post=${encodeURIComponent(mock.bob)}`);
-    await page.waitForSelector('#live-result .post:not(.head)', { timeout: 60000 });
+    await page.waitForSelector('.feed-summary .strats', { timeout: 60000 });
     assert.equal(await page.inputValue('#post-url'), mock.bob, 'a shared link runs the X-ray on load');
 
     const bare = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -96,10 +99,10 @@ const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).scr
     await bare.waitForTimeout(800);
     assert.ok(Math.abs(await bare.$eval('#proxy-setting', e => e.getBoundingClientRect().top)) < 60, 'an in-page link does not re-run the X-ray');
     await bare.click('#use-api');
-    await bare.waitForSelector('#live-result .post:not(.head)', { timeout: 30000 });
+    await bare.waitForSelector('.feed-summary .strats', { timeout: 30000 });
     assert.equal(new URL(bare.url()).searchParams.get('mode'), 'api', 'the mode is part of the shared link');
     assert.ok(await bare.isChecked('#mode-api'), 'the switch shows the mode that ran');
-    const apiRows = await bare.$$eval('#live-result .post:not(.head)', els => els.map(e => e.textContent));
+    const apiRows = await bare.$$eval('.toot', els => els.map(e => e.textContent));
     assert.equal(apiRows.length, 3, 'root plus the two replies the origin API lists');
     assert.ok(apiRows[0].includes('Root post by Alice'), 'the root post text comes from the API');
     assert.equal(await bare.locator('.strat.off', { hasText: 'Not run' }).count(), 2, 'both Comunica views are marked as not run');
@@ -112,7 +115,7 @@ const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).scr
     await bare.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('Comunica mode uses'));
     assert.equal(await bare.$eval('#mode-note', e => e.classList.contains('warn')), false, 'a saved proxy clears the warning');
     await bare.click('#run');
-    await bare.waitForSelector('#live-result .post:not(.head)', { timeout: 60000 });
+    await bare.waitForSelector('.feed-summary .strats', { timeout: 60000 });
     assert.ok((await bare.textContent('#live-result')).includes('The reply walk reached'), 'Comunica mode runs through a saved proxy');
 
     if (hostedOrigin) {
@@ -124,7 +127,7 @@ const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).scr
         await route.fulfill({ response });
       });
       await hosted.goto(`${BARE}?post=${encodeURIComponent(mock.bob)}`);
-      await hosted.waitForSelector('#live-result .post:not(.head)', { timeout: 60000 });
+      await hosted.waitForSelector('.feed-summary .strats', { timeout: 60000 });
       assert.ok((await hosted.textContent('#proxy-status')).includes('hosted proxy'), 'the hosted proxy is used by default');
       assert.ok((await hosted.textContent('#live-result')).includes('The reply walk reached'), 'a shared link runs Comunica mode through the hosted proxy');
     }
@@ -142,7 +145,9 @@ const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).scr
       await page.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('local proxy'));
       await page.locator('#examples a.example').nth(1).click();
       await page.waitForSelector('#live-progress .host', { timeout: 30000 });
-      await page.waitForSelector('#live-result .post:not(.head)', { timeout: 180000 });
+      await page.waitForSelector('.toot:not(.root)', { timeout: 30000 });
+      assert.ok(await page.isVisible('.live-badge'), 'replies show while the walk is still running');
+      await page.waitForSelector('.feed-summary .strats', { timeout: 180000 });
       await shot(page, 'e2e-real-result', page.locator('#live'));
     }
     assert.deepEqual(errors, [], 'no page errors');

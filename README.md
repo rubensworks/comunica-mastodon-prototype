@@ -16,7 +16,7 @@ The X-ray finds the thread's root and compares four views of the thread:
 | View | How | Engine |
 | --- | --- | --- |
 | Home server's list | The thread's `context` collection ([FEP-7888](https://w3id.org/fep/7888), [FEP-f228](https://w3id.org/fep/f228)) on the root's server | Comunica |
-| Reply walk | `<root> (as:replies\|as:first\|as:next\|as:items)+ ?reply` across all servers | Comunica link traversal |
+| Reply walk | `<root> (as:replies\|as:first\|as:next\|as:items)+ ?node` across all servers, streamed: each reply shows as soon as its document arrives | Comunica link traversal |
 | Origin API | Mastodon's `/api/v1/statuses/:id/context`, plain JSON | `fetch` |
 | Your server | Optional: what your own server knows after signing in | `fetch` |
 
@@ -72,5 +72,8 @@ Things this prototype ran into:
 
 - In browsers, Comunica cuts its `Accept` header to 128 bytes (`maxAcceptHeaderLengthBrowser`) and ends it with `*/*;q=0.1`. Rails treats any `Accept` header containing `, */*` as a browser and serves HTML, so Mastodon returns its web page instead of ActivityStreams. `src/core/fetcher.js` replaces the header with `application/activity+json` for document requests.
 - In link traversal 0.8.0 with current base packages, the nested path `(as:replies/as:first/as:next*/as:items)+` fails with "operation type nodes", because link traversal's config predates base's `actor-query-operation-nodes`. The X-ray uses the alternative path above. A fix is on the `claude/mastodon-traversal-fixes` branch of comunica-feature-link-traversal.
-- Property paths do not stream results during traversal, so the walk only shows results at the end.
+- Two things stopped the original walk query (the path joined with `?reply as:inReplyTo ?parent`) from streaming; it emitted every result only once the traversal had ended:
+  - `PathVariableObjectIterator` keeps at most 16 sub-operations open, and under traversal none of them end until the traversal does. Fixed on the `claude/loving-knuth-bxoft8` branch of comunica/comunica: no cap when the `traverse` flag is set.
+  - The planner picks nested-loop joins (their cost model says `blockingItems: 0`), but under traversal each left binding's pass over the right side only ends with the traversal, and later results queue behind it.
+  The X-ray avoids both: the path only steers the traversal, and a UNION of plain triple patterns returns each reply's data (`QUERIES.walk`).
 - Comunica fetches the ActivityStreams JSON-LD context again for almost every query: 39 times for three threads. From Cloudflare Workers, www.w3.org answers 403, which breaks every query. `src/core/contexts.js` bundles the common contexts and the fetcher serves them locally. A built-in cache for well-known contexts would help every Comunica user on ActivityPub data.

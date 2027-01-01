@@ -82,7 +82,7 @@
           <h3>Four views of one thread</h3>
           <ul>
             <li><b>Home server's list</b>: the root post's <code>context</code> collection (<a href="https://w3id.org/fep/7888">FEP-7888</a>, <a href="https://w3id.org/fep/f228">FEP-f228</a>). One request, read with Comunica.</li>
-            <li><b>Reply walk</b>: Comunica link traversal follows <code>replies</code>, <code>first</code>, <code>next</code> and <code>items</code> across servers, unsigned, like any anonymous client.</li>
+            <li><b>Reply walk</b>: Comunica link traversal follows <code>replies</code>, <code>first</code>, <code>next</code> and <code>items</code> across servers, unsigned, like any anonymous client. Each reply is shown as soon as its document arrives, while the traversal goes on.</li>
             <li><b>Origin API</b>: the origin server's Mastodon REST API, as a reference. Not ActivityPub.</li>
             <li><b>Your server</b>: if you sign in, your server resolves the thread with its own signed requests.</li>
           </ul>

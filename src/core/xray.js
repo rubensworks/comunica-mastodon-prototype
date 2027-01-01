@@ -31,11 +31,13 @@ export const QUERIES = {
   UNION { <${doc}> as:first/as:next ?next }
   UNION { <${doc}> as:first ?next FILTER(isIRI(?next)) }
 }`,
-  walk: root => `${PREFIX}SELECT ?reply ?parent ?content ?published WHERE {
-  <${root}> (as:replies|as:first|as:next|as:items)+ ?reply .
-  ?reply as:inReplyTo ?parent .
-  OPTIONAL { ?reply as:content ?content FILTER(lang(?content) = "") }
-  OPTIONAL { ?reply as:published ?published }
+  // The path steers the traversal; the other patterns return each reply as soon as its document arrives.
+  // Joining them instead would hold every result back until the traversal ends.
+  walk: root => `${PREFIX}SELECT * WHERE {
+  { <${root}> (as:replies|as:first|as:next|as:items)+ ?node }
+  UNION { ?reply as:inReplyTo ?parent }
+  UNION { ?reply as:content ?content FILTER(lang(?content) = "") }
+  UNION { ?reply as:published ?published }
 }`,
 };
 
@@ -61,7 +63,7 @@ async function select(engine, query, sources, fetch) {
 export async function xray(input, opts = {}) {
   const {
     proxy = '', fetch, perHost, maxActive, timeoutMs, userAgent,
-    home = null, onRequest = () => {}, onPhase = () => {}, maxWalkMs = 120000, activityPub = true,
+    home = null, onRequest = () => {}, onPhase = () => {}, onRoot = () => {}, onReply = () => {}, maxWalkMs = 120000, activityPub = true,
   } = opts;
   const fetcher = createFetcher({ fetch, proxy, perHost, maxActive, timeoutMs, userAgent, onRequest });
   const statusOf = url => {
@@ -132,9 +134,46 @@ export async function xray(input, opts = {}) {
     rootPost.apiContent = rootApi.content;
     rootPost.author = acctOf(rootApi, root) ?? rootPost.author;
   }
-
-  // 2. The context owner's list (FEP-7888 / FEP-f228), read with Comunica base.
+  onRoot(rootPost, rootInfo.status);
   const noAp = { available: false, skipped: true, reason: 'Runs only in Comunica mode' };
+
+  // 2. Walk the replies collections from the root with Comunica link traversal, reporting replies as they arrive.
+  onPhase('walk');
+  await timed('walk', async () => {
+    if (!activityPub) return noAp;
+    if (rootInfo.status !== 200) return { available: false, reason: `Root post answered HTTP ${rootInfo.status}` };
+    const t0 = Date.now();
+    const traversal = new TraversalEngine();
+    const stream = await traversal.queryBindings(QUERIES.walk(root), { sources: [root], fetch: fetcher.forTag('walk'), lenient: true });
+    // A reply counts once its inReplyTo arrives; content and published may come just before or after it.
+    const pending = new Map();
+    const onRow = b => {
+      const row = Object.fromEntries([...b].map(([k, v]) => [k.value, v.value]));
+      if (!row.reply || row.reply === root) return;
+      const known = posts.get(row.reply)?.inWalk ? posts.get(row.reply) : (pending.get(row.reply) ?? pending.set(row.reply, {}).get(row.reply));
+      if (row.content !== undefined) known.content ??= row.content;
+      if (row.published !== undefined) known.published ??= row.published;
+      if (row.parent !== undefined && !known.inWalk) {
+        const p = Object.assign(post(row.reply), { inWalk: true, walkMs: Date.now() - t0 });
+        p.parent ??= row.parent;
+        p.content ??= known.content;
+        p.published ??= known.published;
+        pending.delete(row.reply);
+        onReply(p);
+      } else if (known.inWalk) {
+        onReply(known);
+      }
+    };
+    await new Promise(resolve => {
+      const timer = setTimeout(() => { stream.destroy(); resolve(); }, maxWalkMs);
+      stream.on('data', onRow);
+      stream.on('end', () => { clearTimeout(timer); resolve(); });
+      stream.on('error', () => { clearTimeout(timer); resolve(); });
+    });
+    return { available: true, count: [...posts.values()].filter(p => p.inWalk).length };
+  });
+
+  // 3. The context owner's list (FEP-7888 / FEP-f228), read with Comunica base.
   onPhase('context');
   await timed('context', async () => {
     if (!activityPub) return noAp;
@@ -159,30 +198,6 @@ export async function xray(input, opts = {}) {
     }
     if (statusOf(rootInfo.context) !== 200) return { available: false, reason: `Context collection answered HTTP ${statusOf(rootInfo.context)}` };
     return { available: true, url: rootInfo.context, owner: owner?.owner ?? null, count: count - (posts.get(root)?.inContext ? 1 : 0) };
-  });
-
-  // 3. Walk the replies collections from the root, with Comunica link traversal.
-  onPhase('walk');
-  await timed('walk', async () => {
-    if (!activityPub) return noAp;
-    if (rootInfo.status !== 200) return { available: false, reason: `Root post answered HTTP ${rootInfo.status}` };
-    const traversal = new TraversalEngine();
-    const stream = await traversal.queryBindings(QUERIES.walk(root), { sources: [root], fetch: fetcher.forTag('walk'), lenient: true });
-    const rows = [];
-    await new Promise(resolve => {
-      const timer = setTimeout(() => { stream.destroy(); resolve(); }, maxWalkMs);
-      stream.on('data', b => rows.push(Object.fromEntries([...b].map(([k, v]) => [k.value, v.value]))));
-      stream.on('end', () => { clearTimeout(timer); resolve(); });
-      stream.on('error', () => { clearTimeout(timer); resolve(); });
-    });
-    for (const row of rows) {
-      const p = post(row.reply);
-      p.inWalk = true;
-      p.parent ??= row.parent;
-      p.content ??= row.content;
-      p.published ??= row.published;
-    }
-    return { available: true, count: [...posts.values()].filter(p => p.inWalk).length };
   });
 
   // 4. The origin server's Mastodon API: not ActivityPub, but a useful reference.

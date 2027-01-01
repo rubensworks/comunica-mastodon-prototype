@@ -1,6 +1,7 @@
 import { xray, QUERIES } from './core/xray.js';
 import { session, signIn, signOut, completeSignIn, resolveViaHome, instanceOrigin } from './auth.js';
-import { $, esc, CATS, REASON_TEXT, renderThread } from './ui.js';
+import { $, esc, CATS, REASON_TEXT } from './ui.js';
+import { createFeed } from './feed.js';
 import { EXAMPLES } from './examples.js';
 import { HOSTED_PROXY } from './config.js';
 
@@ -93,7 +94,7 @@ $('sign-out').onclick = async () => {
   updateAuth();
 };
 
-const PHASES = [['root', 'Find root'], ['context', 'Home server\u2019s list'], ['walk', 'Walk replies'], ['origin-api', 'Origin API'], ['home', 'Your server'], ['probe', 'Check missing posts']];
+const PHASES = [['root', 'Find root'], ['walk', 'Walk replies'], ['context', 'Home server\u2019s list'], ['origin-api', 'Origin API'], ['home', 'Your server'], ['probe', 'Check missing posts']];
 
 const AP_PHASES = new Set(['context', 'walk', 'probe']);
 const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
@@ -124,7 +125,7 @@ async function runLive(url) {
   const schedule = () => { frame ||= requestAnimationFrame(paint); };
   prog.hidden = false;
   prog.scrollIntoView({ behavior: smooth(), block: 'start' });
-  $('live-result').innerHTML = '';
+  const feed = createFeed($('live-result'), { live: comunica });
   $('run').disabled = true;
   $('examples').classList.add('busy');
   paint();
@@ -133,7 +134,15 @@ async function runLive(url) {
       proxy,
       activityPub: comunica,
       home: s,
-      onPhase: p => { done.add(phase); phase = p; schedule(); },
+      onPhase: p => {
+        if (phase === 'walk') feed.walkEnded();
+        if (p === 'walk' && comunica) feed.walkStarted();
+        done.add(phase);
+        phase = p;
+        schedule();
+      },
+      onRoot: p => feed.root(p),
+      onReply: p => feed.reply(p),
       onRequest: (entry, stage) => {
         if (stage !== 'end') return;
         requests++;
@@ -147,23 +156,21 @@ async function runLive(url) {
     done.add(phase);
     phase = '';
     paint();
-    const view = { ...result, title: `Live thread on ${result.rootHost}`, homeSession: s };
-    const draw = () => renderThread($('live-result'), view, {
-      onViaHome: async list => {
-        $('via-home').disabled = true;
-        let got = 0;
-        for (const p of list) {
-          $('via-home').textContent = `Fetching ${++got} of ${list.length}\u2026`;
-          const st = await resolveViaHome(s, p.url).catch(() => null);
-          if (st) {
-            p.viaHome = true;
-            p.homeContent = st.content;
-          }
+    const view = { ...result, title: `${comunica ? 'Live thread' : 'Thread'} on ${result.rootHost}`, homeSession: s };
+    const onViaHome = async list => {
+      $('via-home').disabled = true;
+      let got = 0;
+      for (const p of list) {
+        $('via-home').textContent = `Fetching ${++got} of ${list.length}\u2026`;
+        const st = await resolveViaHome(s, p.url).catch(() => null);
+        if (st) {
+          p.viaHome = true;
+          p.homeContent = st.content;
         }
-        draw();
-      },
-    });
-    draw();
+      }
+      feed.finish(view, { onViaHome });
+    };
+    feed.finish(view, { onViaHome });
   } catch (err) {
     $('live-result').innerHTML = `<div class="notice"><p>The X-ray failed: ${esc(err.message)}</p></div>`;
   } finally {
