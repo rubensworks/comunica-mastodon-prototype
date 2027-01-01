@@ -151,7 +151,10 @@ $ activitypub-static nginx my-site --root /var/www/activitypub-static
 It has three parts:
 1. Two `map` blocks for the `http` block, such as in `/etc/nginx/conf.d/activitypub-static.conf`.
 2. A WebFinger location for the server block of the host of your base URL.
-   If the domain of your handle has its own server block that does not redirect there, add it there too.
+   If the domain of your handle is another host that redirects there, such as `example.org` to `www.example.org`,
+   add `add_header Access-Control-Allow-Origin "*" always;` to the server block of that domain,
+   as browser clients cannot follow the redirect otherwise.
+   If it does not redirect, add the WebFinger location there too.
 3. A location for your files, in the server block of the host of your base URL.
 
 It serves JSON documents as `application/activity+json`, which Mastodon requires,

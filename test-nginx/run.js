@@ -135,6 +135,7 @@ async function checkResponses() {
   assert('WebFinger per actor', bobFinger.json?.links?.[0]?.href === 'https://www.example.org/ap/bob');
   const redirect = await request('https://example.org/.well-known/webfinger?resource=acct:alice@example.org');
   assert('the bare domain redirects with the query', redirect.status === 301 && redirect.headers.location === 'https://www.example.org/.well-known/webfinger?resource=acct:alice@example.org', redirect.headers.location);
+  assert('the redirect allows browsers to follow it', redirect.headers['access-control-allow-origin'] === '*');
 }
 
 async function checkDeployment() {
@@ -157,7 +158,7 @@ async function checkBrowser() {
   }
   const app = http.createServer((req, res) => res.end('<!DOCTYPE html><title>client</title>'));
   await new Promise(resolve => app.listen(0, '127.0.0.1', resolve));
-  const browser = await chromium.launch({ args: [ `--host-resolver-rules=MAP www.example.org 127.0.0.1` ] });
+  const browser = await chromium.launch({ args: [ `--host-resolver-rules=MAP *.example.org 127.0.0.1` ] });
   try {
     const page = await browser.newPage();
     await page.goto(`http://127.0.0.1:${app.address().port}/`);
@@ -166,7 +167,11 @@ async function checkBrowser() {
       const actor = await fetch(`${base}/ap/alice`, { headers: { accept } });
       const webfinger = await fetch(`${base}/.well-known/webfinger?resource=acct:alice@example.org`);
       const avatar = await fetch(`${base}/ap/alice/media/avatar.png`);
+      const lookup = async host => fetch(`http://${host}:${port}/.well-known/webfinger?resource=acct:alice@example.org`)
+        .then(async response => (await response.json()).subject, error => error.name);
       return {
+        redirected: await lookup('redirect.example.org'),
+        blocked: await lookup('nocors.example.org'),
         actor: (await actor.json()).id,
         contentType: actor.headers.get('content-type'),
         webfinger: (await webfinger.json()).subject,
@@ -175,6 +180,7 @@ async function checkBrowser() {
     }, { port: PORT, accept: COMUNICA_ACCEPT });
     assert('browser reads the actor cross-origin with a long Accept header', result.actor === 'https://www.example.org/ap/alice' && result.contentType === 'application/activity+json', JSON.stringify(result));
     assert('browser reads WebFinger and media cross-origin', result.webfinger === 'acct:alice@example.org' && result.avatar === 'image/png', JSON.stringify(result));
+    assert('browser follows a WebFinger redirect only with CORS headers', result.redirected === 'acct:alice@example.org' && result.blocked === 'TypeError', JSON.stringify(result));
   } catch (error) {
     assert('browser reads the site cross-origin', false, error.message);
   } finally {
@@ -211,7 +217,20 @@ ${parts.files}
   server {
     listen 127.0.0.1:${PORT};
     server_name example.org;
+    add_header Access-Control-Allow-Origin "*" always;
     return 301 https://www.example.org$request_uri;
+  }
+  # Chromium cannot reach https://www.example.org here, so these redirect to this port, with and without the header.
+  server {
+    listen 127.0.0.1:${PORT};
+    server_name redirect.example.org;
+    add_header Access-Control-Allow-Origin "*" always;
+    return 301 http://www.example.org:${PORT}$request_uri;
+  }
+  server {
+    listen 127.0.0.1:${PORT};
+    server_name nocors.example.org;
+    return 301 http://www.example.org:${PORT}$request_uri;
   }
 }
 `);

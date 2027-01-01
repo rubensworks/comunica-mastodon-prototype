@@ -30,7 +30,12 @@ describe('NginxConfig', () => {
   it('should combine the parts with instructions', () => {
     const config = NginxConfig.generate(site, { root: '/var/www/ap' });
     expect(config).toContain('# and @alice@example.org, @bob@example.org.');
-    expect(config).toContain('# 2. In the server block of www.example.org, and of example.org if it does not redirect to www.example.org.');
+    expect(config).toContain(`# 2. In the server block of www.example.org.
+# If example.org redirects to www.example.org, browsers only follow that redirect if it allows them,
+# so add this to the server block of example.org, next to its return or rewrite:
+#     add_header Access-Control-Allow-Origin "*" always;
+# If example.org does not redirect, add this location to its server block as well.
+`);
     expect(config).toContain('add_header Cache-Control "public, max-age=60" always;');
   });
 

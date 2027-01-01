@@ -69,8 +69,9 @@ export class DeploymentChecker {
    * @param redirects How many redirects to follow.
    */
   protected async request(url: string, init: RequestInit & { headers?: Record<string, string> }, redirects = 0):
-  Promise<Response & { finalUrl: string }> {
+  Promise<Response & { finalUrl: string; withoutCors?: string }> {
     let current = url;
+    let withoutCors: string | undefined;
     for (let hop = 0; ; hop++) {
       let response: Response;
       try {
@@ -82,12 +83,15 @@ export class DeploymentChecker {
       } catch (error: unknown) {
         throw new CheckFailed(`${current} could not be fetched: ${(<Error> error).message}`);
       }
+      if (!withoutCors && response.headers.get('access-control-allow-origin') !== '*') {
+        withoutCors = current;
+      }
       const location = response.headers.get('location');
       if (response.status >= 300 && response.status < 400 && location && hop < redirects) {
         current = new URL(location, current).href;
         continue;
       }
-      return Object.assign(response, { finalUrl: current });
+      return Object.assign(response, { finalUrl: current, withoutCors });
     }
   }
 
@@ -153,7 +157,7 @@ export class DeploymentChecker {
     }
     return Object.assign(jrd, {
       finalUrl: response.finalUrl,
-      cors: response.headers.get('access-control-allow-origin'),
+      withoutCors: response.withoutCors,
     });
   }
 
@@ -197,8 +201,10 @@ export class DeploymentChecker {
       this.fail('WebFinger', `${jrd.finalUrl} has subject ${jrd.subject}, expected acct:${username}@${domain}`);
     }
     this.pass('WebFinger', `${handle} is ${actorUrl}`);
-    if (jrd.cors !== '*') {
+    if (jrd.withoutCors === jrd.finalUrl) {
       this.warn('WebFinger for browsers', `${jrd.finalUrl} has no Access-Control-Allow-Origin: *`);
+    } else if (jrd.withoutCors) {
+      this.warn('WebFinger for browsers', `${jrd.withoutCors} redirects without Access-Control-Allow-Origin: *, which browsers do not follow`);
     }
 
     const actor = await this.fetchDocument('Actor', actorUrl);

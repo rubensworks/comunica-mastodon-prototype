@@ -86,13 +86,30 @@ describe('DeploymentChecker', () => {
   });
 
   it('should follow redirects for WebFinger', async() => {
-    const { ok } = await run({
+    const { ok, failed } = await run({
+      [WEBFINGER]: () => new Response(null, {
+        status: 301,
+        headers: { location: 'https://www.example.org/.well-known/webfinger?resource=acct:alice@example.org', 'access-control-allow-origin': '*' },
+      }),
+    });
+    expect(ok).toBe(true);
+    expect(failed).toEqual([]);
+  });
+
+  it('should warn about WebFinger redirects that browsers cannot follow', async() => {
+    const { ok, failed } = await run({
       [WEBFINGER]: () => new Response(null, {
         status: 301,
         headers: { location: 'https://www.example.org/.well-known/webfinger?resource=acct:alice@example.org' },
       }),
     });
     expect(ok).toBe(true);
+    expect(failed).toEqual([{
+      ok: false,
+      warning: true,
+      name: 'WebFinger for browsers',
+      detail: `${WEBFINGER} redirects without Access-Control-Allow-Origin: *, which browsers do not follow`,
+    }]);
   });
 
   describe('handles', () => {
