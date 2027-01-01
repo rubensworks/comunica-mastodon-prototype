@@ -136,13 +136,18 @@ const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).scr
       hosted.on('pageerror', e => errors.push(e.message));
       // Stand-in for the hosted Worker: the local proxy runs the same handler.
       await hosted.route(`${hostedOrigin}/**`, async route => {
-        const response = await route.fetch({ url: route.request().url().replace(hostedOrigin, APP.slice(0, -1)) });
+        const url = route.request().url();
+        // A slow health check, so the run below starts before the proxy is known.
+        if (url.endsWith('/proxy/health')) await new Promise(r => setTimeout(r, 1500));
+        const response = await route.fetch({ url: url.replace(hostedOrigin, APP.slice(0, -1)) });
         await route.fulfill({ response });
       });
-      await hosted.goto(`${BARE}?post=${encodeURIComponent(mock.bob)}`);
+      await hosted.goto(BARE);
+      await hosted.fill('#post-url', mock.bob);
+      await hosted.click('#run');
       await hosted.waitForSelector('.feed-summary .strats', { timeout: 60000 });
       assert.ok((await hosted.textContent('#proxy-status')).includes('hosted proxy'), 'the hosted proxy is used by default');
-      assert.ok((await hosted.textContent('#live-result')).includes('The reply walk reached'), 'a shared link runs Comunica mode through the hosted proxy');
+      assert.ok((await hosted.textContent('#live-result')).includes('The reply walk reached'), 'a run started before the proxy check waits for it');
     }
 
     const findings = await browser.newPage({ viewport: { width: 1280, height: 900 } });

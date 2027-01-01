@@ -11,7 +11,9 @@ const healthy = url => fetch(new URL('/proxy/health', url), { signal: AbortSigna
 // Comunica mode needs a proxy: Mastodon sends no CORS headers on ActivityPub documents.
 let proxy = '';
 let proxyChecked = false;
-async function detectProxy() {
+let proxyReady = Promise.resolve();
+const detectProxy = () => (proxyReady = findProxy());
+async function findProxy() {
   const candidates = [
     /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && ['local', new URL('./proxy?url=', location.href).href],
     localStorage.getItem('xray:proxy') && ['saved', localStorage.getItem('xray:proxy')],
@@ -108,6 +110,11 @@ async function runLive(url) {
   const run = currentRun = new AbortController();
   const live = () => currentRun === run;
   const comunica = mode() === 'comunica';
+  if (comunica && !proxyChecked) {
+    $('live-result').innerHTML = '<div class="notice"><p>Looking for a proxy\u2026</p></div>';
+    await proxyReady;
+    if (!live()) return;
+  }
   if (comunica && !proxy) {
     $('live-progress').hidden = true;
     $('live-result').innerHTML = `<div class="notice need-proxy"><p><b>Comunica mode needs a proxy.</b> Mastodon servers don’t let browsers read their ActivityPub documents from another site, and ${noProxyWhy()}.</p>
