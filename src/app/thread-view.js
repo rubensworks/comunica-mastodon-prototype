@@ -66,6 +66,7 @@ export function threadView(ctx, input) {
   // 'list': read from the root server's thread list; 'walk': link traversal.
   let mode = null;
   let hasList = false;
+  let hasReplies = true;
   let walkEnd = null;
   let walked = false;
   let comparing = false;
@@ -157,11 +158,13 @@ export function threadView(ctx, input) {
         : `${esc(rootHost())}\u2019s thread list named <b>${listed?.count ?? n + refused}</b> repl${listed?.count === 1 ? 'y' : 'ies'} (${listed?.requests ?? '?'} request${listed?.requests === 1 ? '' : 's'}). Comunica read <b>${n}</b> of them from their own servers${first}${n > 1 ? `, all within <b>${sec(times[n - 1])}</b>` : ''}.${refused ? ` ${refused === 1 ? '1 is on a server that refuses unsigned requests or no longer has it' : `${refused} are on servers that refuse unsigned requests or no longer have them`}.` : ''} Replies that never reached ${esc(rootHost())} are not in its list; switch the setting off to follow the reply links instead.`;
     } else if (walkEnd == null) {
       stats.innerHTML = `<span class="clock">${sec(elapsed())}</span> ${useList() && !hasList ? `${esc(rootHost())} keeps no thread list, so ` : ''}Comunica is following reply links across servers: <b>${n}</b> repl${n === 1 ? 'y' : 'ies'} so far${n ? `, the first after <b>${sec(times[0])}</b>` : ''}.`;
+    } else if (!n && !hasList && !hasReplies) {
+      stats.innerHTML = `${esc(rootHost())} publishes neither a thread list nor a replies collection for this post, so there are no links to its replies for a client to follow. Only servers that receive the replies by federation know them.`;
     } else {
       const half = n ? times[Math.ceil(n / 2) - 1] : 0;
-      stats.innerHTML = n
+      stats.innerHTML = (useList() && !hasList ? `${esc(rootHost())} keeps no thread list, so Comunica followed the reply links. ` : '') + (n
         ? `Comunica found <b>${n}</b> repl${n === 1 ? 'y' : 'ies'} by following links. The first arrived after <b>${sec(times[0])}</b>${n > 2 ? `, half of them within <b>${sec(half)}</b>` : ''}, and following every link took <b>${sec(walkEnd)}</b>. A client that waits for the whole traversal would have shown nothing for ${sec(walkEnd)}.`
-        : `Comunica found no replies by following links (${sec(walkEnd)}).`;
+        : `Comunica found no replies by following links (${sec(walkEnd)}).`);
     }
     const track = $q('.arrivals');
     track.hidden = walkStart == null;
@@ -277,6 +280,7 @@ export function threadView(ctx, input) {
       focus = focused;
       rootStatus = status;
       hasList = !!p.context;
+      hasReplies = p.hasReplies;
       if (status === 200 && !p.published && !p.content) {
         // Not a post: probably a profile link.
         ac.abort();

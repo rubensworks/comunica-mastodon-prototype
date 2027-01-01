@@ -8,8 +8,9 @@ export { reasonFor, REASONS } from './reasons.js';
 const PREFIX = 'PREFIX as: <https://www.w3.org/ns/activitystreams#>\nPREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>\n';
 
 export const QUERIES = {
-  post: url => `${PREFIX}SELECT ?parent ?context ?content ?published WHERE {
+  post: url => `${PREFIX}SELECT ?parent ?context ?replies ?content ?published WHERE {
   OPTIONAL { <${url}> as:inReplyTo ?parent }
+  OPTIONAL { <${url}> as:replies ?replies }
   OPTIONAL { <${url}> as:context ?context }
   OPTIONAL { <${url}> as:content ?content FILTER(lang(?content) = "") }
   OPTIONAL { <${url}> as:published ?published }
@@ -154,6 +155,7 @@ export async function walkThread(input, opts = {}) {
     rootPost.author = acctOf(rootApi, root) ?? rootPost.author;
   }
   rootPost.context = rootInfo.context ?? null;
+  rootPost.hasReplies = !!rootInfo.replies;
   onRoot(rootPost, rootInfo.status, chain[0]?.[0] ?? root);
   for (const [url, info] of chain) {
     const p = post(url);
