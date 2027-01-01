@@ -1,0 +1,29 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/activitystreams",
+    {
+      "toot": "http://joinmastodon.org/ns#",
+      "schema": "http://schema.org#",
+      "Hashtag": "as:Hashtag",
+      "sensitive": "as:sensitive",
+      "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+      "featured": {
+        "@id": "toot:featured",
+        "@type": "@id"
+      },
+      "discoverable": "toot:discoverable",
+      "indexable": "toot:indexable",
+      "PropertyValue": "schema:PropertyValue",
+      "value": "schema:value",
+      "webfinger": {
+        "@id": "https://purl.archive.org/socialweb/webfinger#webfinger",
+        "@type": "xsd:string"
+      }
+    }
+  ],
+  "id": "https://static.test/ap/ruben/outbox",
+  "type": "OrderedCollection",
+  "totalItems": 1,
+  "first": "https://static.test/ap/ruben/outbox/page/1",
+  "last": "https://static.test/ap/ruben/outbox/page/1"
+}

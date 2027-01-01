@@ -8,7 +8,7 @@ The name combines link traversal with the "-odon" (tooth) ending of mastodon; Tr
 
 ## The client
 
-Pick an example thread or profile, or paste a post link, a profile link or `@user@server`. The client opens over the page and works like a small Mastodon client: click through from a profile to a post, to a reply, to its author on another server, and back. **Exit** in the top left returns to the examples; the browser's back and forward buttons work, and every view has its own link (`?post=<link>` or `?profile=<link>`).
+Pick an example thread or profile, or paste a post link, a profile link or `@user@server`. The client opens over the page and works like a small Mastodon client: click through from a profile to a post, to a reply, to its author on another server, and back. **Exit** in the top left returns to the examples; the browser's back and forward buttons work, and every view has its own link (`?post=<link>`, `?profile=<link>` or `?home=<link>`).
 
 What each view reads, all with Comunica through one shared cache:
 
@@ -16,6 +16,7 @@ What each view reads, all with Comunica through one shared cache:
 | --- | --- | --- |
 | Profile | The actor, its `outbox`, `followers` and `following` collections | Comunica queries; profile fields are `schema:PropertyValue` |
 | Posts | Outbox pages: `Create` activities embed the post, `Announce` (boost) activities only name it | One query per page, plus one query per boosted post on its own server |
+| Home | The profile's `following` collection, then each followed actor, its outbox and outbox pages | One query per document; the outboxes are merged in the client |
 | Thread | The post and its ancestors, then the root server's thread list if it has one, otherwise every `replies` collection across servers | Comunica for the list and for each listed post on its own server; Comunica link traversal otherwise. Streamed: each reply shows as soon as its document arrives, with the time it took |
 
 The bar at the top shows what Comunica is doing: requests made, requests in flight, servers contacted, requests per second and a short history. Clicking it opens **Under the hood**, with each Comunica query (and its SPARQL), how often it ran and how many results it gave, plus the latest requests with their status and timing. On wide screens that panel stays open beside the column.
@@ -26,6 +27,25 @@ Some things the client cannot read anonymously, and it says so on the page:
 - Servers with authorized fetch (infosec.exchange, GoToSocial by default) also refuse outboxes and posts. Boosts of such posts show as unreadable.
 
 Boosts are read with one Comunica query per boosted post rather than with link traversal: traversal would also follow the links inside each boosted post (activities, collections), which costs requests without adding anything to the timeline.
+
+## Home timeline
+
+Enter a profile link or `@user@server` under **Read your home timeline** on the landing page, which remembers it on this device, or click **Home timeline** on any profile. The client reads the profile's `following` collection page by page, then the outbox of each followed account and of the profile itself, and merges them newest first. There is no sign-in: most servers publish whom an account follows, and each post comes from its own server.
+
+A post only shows once no outbox can still hold a newer unread post. The outbox whose oldest read post is the newest sets that horizon, and the client reads its next page until 20 posts are final; **Show older posts** asks for 20 more. An outbox that arrives late inserts its posts in place and pushes the oldest off the end, so posts do not vanish from the middle of the list. Accounts start as soon as their page of the following list arrives, at low priority, so the pages that fill the visible timeline go first.
+
+Measured on 2027-01-01 through the local proxy:
+
+| Profile | Follows | First posts | All accounts read | Requests | Readable |
+| --- | --- | --- | --- | --- | --- |
+| @TechConnectify@mas.to | 75 | 3 s | 25 s | 266 | 53 to 55 |
+| @Gargron@mastodon.social | 771 | 3 s | 7 min | 2,841 | 594 |
+
+Reading every account of a large following list is slow because the client asks each server for at most two documents at a time, and about a third of those 771 accounts are on mastodon.social. What it misses:
+
+- Accounts on servers that also refuse unsigned requests for outboxes (authorized fetch) are listed as unreadable. For actors that mastodon.social refuses, the client takes the name and avatar from its Mastodon API and reads the outbox anyway.
+- Posts for followers only, which are not in public outboxes. Replies to accounts you do not follow do show, unlike on Mastodon.
+- Profiles that hide whom they follow only show their own posts.
 
 ## The server's thread list, and when traversal is still needed
 
@@ -52,7 +72,7 @@ The list costs two to four times fewer requests. Times vary a lot between runs a
 
 ## Static profiles
 
-A profile can be plain files: an actor document, an outbox and post documents, on any static web server. Traversodon reads them like any other server, including a post whose `inReplyTo` points into a thread elsewhere: opening it climbs into that thread and reads the rest from the other servers. Tested with Python's built-in file server, which serves the files as `application/json`.
+A profile can be plain files: an actor document, an outbox and post documents, on any static web server. Traversodon reads them like any other server, including a post whose `inReplyTo` points into a thread elsewhere: opening it climbs into that thread and reads the rest from the other servers. Tested with Python's built-in file server, which serves the files as `application/json`. The end-to-end test also reads a home timeline from a static profile in `test/fixtures/static-site`, built with a generator that also writes the WebFinger files and nginx configuration.
 
 What a static host cannot do, because all of it needs something that receives requests:
 

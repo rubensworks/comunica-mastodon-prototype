@@ -31,6 +31,14 @@
       </div>
       <p id="open-note" class="open-note" aria-live="polite"></p>
     </form>
+    <form id="home-form" class="live-form home-form">
+      <label for="home-input">Or read your home timeline: the posts of the accounts a profile follows</label>
+      <div class="row">
+        <input id="home-input" required placeholder="@you@server or a link to your profile" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button id="home" type="submit" class="ghost">Read</button>
+      </div>
+      <p id="home-note" class="open-note" aria-live="polite">No sign-in: whom you follow is public on your profile, and each post comes from its own server.</p>
+    </form>
     <div class="pick">
       <div>
         <p class="examples-title">Open a thread</p>

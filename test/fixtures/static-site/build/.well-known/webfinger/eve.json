@@ -1,0 +1,13 @@
+{
+  "subject": "acct:eve@static.test",
+  "aliases": [
+    "https://static.test/ap/eve"
+  ],
+  "links": [
+    {
+      "rel": "self",
+      "type": "application/activity+json",
+      "href": "https://static.test/ap/eve"
+    }
+  ]
+}

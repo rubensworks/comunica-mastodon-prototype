@@ -1,6 +1,7 @@
 // A profile: its header, then its outbox page by page; boosts are fetched from the servers they live on.
 import { esc } from '../ui.js';
-import { ICONS, avatar, bigCount, clean, handle, loadingCard, statusCard, unreadableCard } from './cards.js';
+import { ICONS, avatar, bigCount, clean, handle, navLink } from './cards.js';
+import { outboxItem } from './outbox-item.js';
 
 export function profileView(ctx, input) {
   const el = document.createElement('div');
@@ -32,7 +33,10 @@ export function profileView(ctx, input) {
       <div class="banner">${p.header ? `<img src="${esc(p.header)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}</div>
       <div class="profile-id">
         ${avatar(p.actor, info, 'avatar big')}
-        <a class="ghost-btn" href="${esc(p.url ?? p.actor)}" target="_blank" rel="noopener">${ICONS.external}<span>Open on ${esc(host)}</span></a>
+        <div class="profile-actions">
+          ${p.following ? navLink('home', p.actor, '<span>Home timeline</span>', 'ghost-btn home-link') : ''}
+          <a class="ghost-btn" href="${esc(p.url ?? p.actor)}" target="_blank" rel="noopener">${ICONS.external}<span>Open on ${esc(host)}</span></a>
+        </div>
       </div>
       <div class="pad">
         <h2 class="display-name">${esc(p.name || p.username)}</h2>
@@ -42,20 +46,6 @@ export function profileView(ctx, input) {
         <p class="counts"><span><b>${bigCount(p.counts.posts)}</b> posts</span><span><b>${bigCount(p.counts.following)}</b> following</span><span><b>${bigCount(p.counts.followers)}</b> followers</span>${joined ? `<span>Joined ${esc(joined)}</span>` : ''}</p>
         <p class="source ${p.source}">${source}</p>
       </div>`;
-  }
-
-  // A boosted post, or an own post that the outbox links to without embedding it.
-  async function linked(li, item) {
-    const n = await ctx.client.note(item.object, { tag: item.boost ? 'boost' : 'outbox', signal });
-    if (!n.author) {
-      li.innerHTML = unreadableCard(item.object, n.status, self);
-      return;
-    }
-    const boostedBy = item.boost ? self : undefined;
-    const draw = info => { li.innerHTML = statusCard(n, { info, boostedBy, replyTo: true }); };
-    if (n.author === self.actor) return draw(self);
-    draw(null);
-    ctx.client.author(n.author).then(info => info && !signal.aborted && draw(info));
   }
 
   async function loadPage(url) {
@@ -68,13 +58,7 @@ export function profileView(ctx, input) {
     const boosts = [];
     for (const item of pg.items) {
       const li = document.createElement('li');
-      const n = item.create && pg.notes.get(item.object);
-      if (n) {
-        li.innerHTML = statusCard(n, { info: n.author === self.actor ? self : null, replyTo: true });
-      } else {
-        li.innerHTML = loadingCard(`Fetching ${item.boost ? 'a boosted post' : 'a post'} from ${new URL(item.object).host}\u2026`);
-        boosts.push(linked(li, item).catch(() => { li.innerHTML = unreadableCard(item.object, ctx.client.statusOf(item.object), self); }));
-      }
+      boosts.push(outboxItem(ctx, li, item, item.create && pg.notes.get(item.object), self, signal));
       list.append(li);
     }
     next = pg.next;

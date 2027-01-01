@@ -1,4 +1,4 @@
-// Browser test of the built client against three mock servers: profiles, boosts, threads, reachability and sign-in.
+// Browser test of the built client against mock servers: profiles, home timelines, boosts, threads, reachability and sign-in.
 // Needs Playwright and a build: npm run build && node test/e2e.cjs
 // Optional: XRAY_REAL=1 also opens a real example thread and profile. SHOTS=<dir> saves screenshots.
 const { spawn } = require('node:child_process');
@@ -78,6 +78,39 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
     assert.ok(logged >= 5, `the meter counts requests (${logged})`);
     assert.ok(await page.isVisible('.activity .queries >> text=Read profile'), 'the activity panel lists the queries');
     await shot(page, 'e2e-profile');
+
+    // A home timeline from a static profile: its own posts and those of the accounts it follows, merged by date.
+    const ruben = `${mock.S}/ap/ruben`;
+    const home = await newPage();
+    await home.goto(APP);
+    await home.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('local proxy'));
+    await home.fill('#home-input', ruben);
+    await home.click('#home');
+    await home.waitForFunction(() => document.querySelectorAll('.home-view .timeline .status').length === 9 && document.querySelector('.home-view .more').hidden
+      && !document.querySelector('.home-view .timeline .loading'), null, { timeout: 30000 });
+    assert.deepEqual(routeOf(home), { home: ruben });
+    assert.equal(await text(home, '.col-title'), 'Home of Ruben');
+    assert.equal(await text(home, '.home-status'), 'Posts of Ruben and 4 of the 5 accounts they follow, from 4 servers.');
+    const posts = await home.$$eval('.home-view .timeline .status', els => els.map(e => [e.querySelector('.name')?.textContent, e.querySelector('.content')?.textContent.trim(), !!e.querySelector('.boosted')]));
+    assert.deepEqual(posts, [
+      ['Ruben', 'Ruben\'s own post, from his static site.', false],
+      ...[5, 4, 3, 2, 1].map(n => ['Eve', `Eve's post number ${n}.`, false]),
+      ['Frank', 'Frank posts from a server that hides its actors', false],
+      ['Dan', 'Dan replies to Bob without mentioning Alice', true],
+      ['Alice', 'Root post by Alice', false],
+    ], 'newest first, across three outbox pages of Eve, the open outbox of a refused actor, and a boost by Alice');
+    assert.ok(await home.isHidden('.home-view .more'), 'every outbox was read to its end');
+    assert.equal(await text(home, '.home-failed summary'), '1 could not be read');
+    assert.match(await text(home, '.home-failed li'), /^@carol@127\.0\.0\.1:\d+ only answers signed requests$/);
+    await shot(home, 'e2e-home');
+    await home.click('.home-status a');
+    await home.waitForSelector('.profile-head .display-name');
+    await home.click('.profile-head .home-link');
+    await home.waitForSelector('.home-view');
+    assert.deepEqual(routeOf(home), { home: ruben }, 'a profile links to its home timeline');
+    await home.goto(APP);
+    assert.equal(await home.inputValue('#home-input'), ruben, 'the profile is remembered');
+    await home.close();
 
     // Alice's own post opens its thread, read from her server's thread list by default.
     await page.locator('.timeline .status:not(:has(.boosted)) .content').click();

@@ -1,0 +1,13 @@
+{
+  "subject": "acct:ruben@static.test",
+  "aliases": [
+    "https://static.test/ap/ruben"
+  ],
+  "links": [
+    {
+      "rel": "self",
+      "type": "application/activity+json",
+      "href": "https://static.test/ap/ruben"
+    }
+  ]
+}

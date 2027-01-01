@@ -1,0 +1,199 @@
+// A home timeline without a server: the posts of the accounts a profile follows, each read from its own server.
+import { esc } from '../ui.js';
+import { createTimeline } from '../core/timeline.js';
+import { handle, navLink } from './cards.js';
+import { outboxItem } from './outbox-item.js';
+
+const PAGE = 20;
+const MAX_PAGES = 50;
+const MAX_EMPTY_PAGES = 3;
+const why = status => (status === 401 || status === 403 ? 'only answers signed requests'
+  : status === 404 || status === 410 ? 'is gone' : status ? `answered HTTP ${status}` : 'did not answer');
+
+export function homeView(ctx, input) {
+  const el = document.createElement('div');
+  el.className = 'view home-view';
+  el.innerHTML = `<section class="home-head pad">
+      <p class="home-status">Reading the profile\u2026</p>
+      <details class="home-failed" hidden><summary></summary><ul></ul></details>
+      <p class="home-note muted">Read in your browser from the public outbox of each account, newest first, without a server of your own. Posts for followers only are not included.</p>
+    </section>
+    <ol class="timeline" aria-label="Posts"></ol>
+    <div class="more-box"><button type="button" class="ghost more" hidden>Show older posts</button></div>`;
+  const $q = sel => el.querySelector(sel);
+  const ac = new AbortController();
+  const { signal } = ac;
+  const timeline = createTimeline();
+  const next = new Map();
+  const pagesRead = new Map();
+  const emptyPages = new Map();
+  const infos = new Map();
+  const cards = new Map();
+  const failed = [];
+  let me = null;
+  const followed = [];
+  let expected = 0;
+  let read = 0;
+  let target = PAGE;
+  let filling = null;
+  let loading = true;
+
+  ctx.setTitle('Home');
+
+  function status(html) {
+    $q('.home-status').innerHTML = html;
+  }
+  const meLink = () => navLink('profile', me.actor, esc(me.name || handle(me.actor, me)));
+
+  function progress() {
+    const servers = new Set([...infos.keys()].map(a => new URL(a).host)).size;
+    const ok = followed.length - failed.filter(f => f.actor !== me.actor).length;
+    status(read < expected
+      ? `Reading the accounts that ${meLink()} follows: ${read} of ${expected}\u2026`
+      : `Posts of ${meLink()} and ${ok} of the ${followed.length} accounts they follow, from ${servers} server${servers === 1 ? '' : 's'}.`);
+    const box = $q('.home-failed');
+    box.hidden = !failed.length;
+    box.querySelector('summary').textContent = `${failed.length} could not be read`;
+    box.querySelector('ul').innerHTML = failed.map(f => `<li>${navLink('profile', f.actor, esc(handle(f.actor, infos.get(f.actor))))} ${esc(f.why)}</li>`).join('');
+  }
+
+  function fail(actor, reason) {
+    failed.push({ actor, why: reason });
+    timeline.add(actor, [], false);
+  }
+
+  // The newest final posts in timeline order. A late outbox inserts posts and pushes the oldest off the end,
+  // so posts do not vanish mid-list. Cards keep their element, so moving them does not refetch.
+  function render() {
+    const list = $q('.timeline');
+    const visible = timeline.visible();
+    let at = list.firstElementChild;
+    for (const item of visible.slice(0, target)) {
+      const key = `${item.source} ${item.id ?? item.object}`;
+      let li = cards.get(key);
+      if (!li) {
+        li = document.createElement('li');
+        cards.set(key, li);
+        outboxItem(ctx, li, item, item.note, infos.get(item.source), signal);
+      }
+      if (li === at) at = at.nextElementSibling;
+      else list.insertBefore(li, at);
+    }
+    while (at) {
+      const gone = at;
+      at = at.nextElementSibling;
+      gone.remove();
+    }
+    $q('.more').hidden = visible.length <= target && timeline.limiting() === null;
+  }
+
+  async function readPage(actor, url, priority) {
+    const seen = pagesRead.get(actor) ?? pagesRead.set(actor, new Set()).get(actor);
+    seen.add(url);
+    const pg = await ctx.client.page(url, { signal, priority });
+    if (pg.status !== 200 && seen.size === 1) return fail(actor, why(pg.status));
+    const items = pg.items.map(i => {
+      const note = i.create ? pg.notes.get(i.object) : undefined;
+      return { ...i, published: i.published ?? note?.published, note };
+    });
+    const empty = items.length ? 0 : (emptyPages.get(actor) ?? 0) + 1;
+    emptyPages.set(actor, empty);
+    const more = pg.next && !seen.has(pg.next) && seen.size < MAX_PAGES && empty < MAX_EMPTY_PAGES ? pg.next : null;
+    next.set(actor, more);
+    timeline.add(actor, items, !!more);
+  }
+
+  // Accounts are read at low priority, so that the pages that fill the visible timeline come first.
+  async function readAccount(actor) {
+    try {
+      let info = actor === me.actor ? me : await ctx.client.author(actor, { tag: 'followed' });
+      const refused = ctx.client.statusOf(actor);
+      // Servers such as mastodon.social refuse unsigned requests for actors, but still serve their outboxes.
+      if (!info && (refused === 401 || refused === 403)) info = await ctx.client.refusedAuthor(actor, { signal });
+      if (!info) return fail(actor, why(refused));
+      infos.set(actor, info);
+      if (!info.outbox) return fail(actor, 'lists no posts');
+      const ob = await ctx.client.outbox(info.outbox, { signal, priority: 'low' });
+      if (ob.status !== 200) return fail(actor, why(ob.status));
+      await readPage(actor, ob.first, 'low');
+    } catch {
+      if (!signal.aborted) fail(actor, why(ctx.client.statusOf(actor)));
+    } finally {
+      if (actor !== me.actor) read++;
+      if (!signal.aborted) {
+        progress();
+        render();
+        fill();
+      }
+    }
+  }
+
+  const wanting = () => !signal.aborted && timeline.visible().length < target && timeline.limiting() !== null;
+
+  // Reads further pages of the outbox that holds back the timeline, until enough posts show.
+  async function fillPages() {
+    const more = $q('.more');
+    more.disabled = true;
+    more.textContent = 'Loading\u2026';
+    while (wanting()) {
+      const source = timeline.limiting();
+      await readPage(source, next.get(source)).catch(() => timeline.add(source, [], false));
+      render();
+    }
+    more.disabled = false;
+    more.textContent = 'Show older posts';
+  }
+  function fill() {
+    filling ??= fillPages().finally(() => {
+      filling = null;
+      if (wanting()) fill();
+    });
+    return filling;
+  }
+
+  $q('.more').onclick = () => {
+    target += PAGE;
+    render();
+    fill();
+  };
+
+  (async () => {
+    const p = await ctx.client.profile(input, { signal });
+    me = { actor: p.actor, name: p.name, username: p.username, icon: p.icon, outbox: p.outbox };
+    ctx.setTitle(`Home of ${p.name || handle(p.actor, p)}`);
+    infos.set(me.actor, me);
+    const reads = [readAccount(me.actor)];
+    const list = p.following ? await ctx.client.members(p.following, {
+      signal,
+      onPage: (batch, total) => {
+        for (const actor of batch.filter(a => a !== me.actor)) {
+          followed.push(actor);
+          reads.push(readAccount(actor));
+        }
+        expected = Math.max(total ?? 0, followed.length);
+        progress();
+      },
+    }) : { status: null, members: [], total: null };
+    expected = followed.length;
+    if (!followed.length) {
+      await Promise.all(reads);
+      status(`${meLink()} ${!p.following ? 'does not list whom they follow'
+        : list.status !== 200 ? `has a following list that its server ${why(list.status)} for`
+          : list.total ? `hides the ${list.total} accounts they follow` : 'follows nobody yet'}, so only their own posts show.`);
+    } else {
+      progress();
+      await Promise.all(reads);
+    }
+    await filling;
+    loading = false;
+  })().catch(err => {
+    loading = false;
+    if (!signal.aborted) status(`Could not read this profile: ${esc(err.message)}`);
+  });
+
+  return {
+    el,
+    done: () => !loading,
+    dispose: () => ac.abort(),
+  };
+}

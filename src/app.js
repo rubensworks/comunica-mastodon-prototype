@@ -106,7 +106,7 @@ let landingScroll = 0;
 
 const routeOf = () => {
   const q = new URLSearchParams(location.search);
-  const kind = ['post', 'profile'].find(k => q.get(k));
+  const kind = ['post', 'profile', 'home'].find(k => q.get(k));
   return kind ? { kind, url: q.get(kind) } : null;
 };
 
@@ -141,6 +141,19 @@ addEventListener('popstate', () => {
   if (r) enter(r.kind, r.url, { push: false, fromHistory: true });
   else if (document.body.classList.contains('in-app')) leave();
 });
+
+// The profile whose home timeline to read, remembered on this device only.
+const ME = 'traversodon:me';
+$('home-input').value = localStorage.getItem(ME) ?? '';
+$('home-form').onsubmit = e => {
+  e.preventDefault();
+  const raw = $('home-input').value.trim();
+  const target = classify(raw);
+  $('home-note').textContent = target ? 'No sign-in: whom you follow is public on your profile, and each post comes from its own server.' : 'That is not a profile link or an @user@server handle.';
+  if (!target) return;
+  localStorage.setItem(ME, raw);
+  enter('home', target.url);
+};
 
 $('open-form').onsubmit = e => {
   e.preventDefault();

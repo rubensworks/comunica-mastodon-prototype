@@ -1,0 +1,41 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/activitystreams",
+    {
+      "toot": "http://joinmastodon.org/ns#",
+      "schema": "http://schema.org#",
+      "Hashtag": "as:Hashtag",
+      "sensitive": "as:sensitive",
+      "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+      "featured": {
+        "@id": "toot:featured",
+        "@type": "@id"
+      },
+      "discoverable": "toot:discoverable",
+      "indexable": "toot:indexable",
+      "PropertyValue": "schema:PropertyValue",
+      "value": "schema:value",
+      "webfinger": {
+        "@id": "https://purl.archive.org/socialweb/webfinger#webfinger",
+        "@type": "xsd:string"
+      }
+    }
+  ],
+  "id": "https://static.test/ap/ruben",
+  "type": "Person",
+  "preferredUsername": "ruben",
+  "name": "Ruben",
+  "summary": "<p>A profile made of static files.</p>",
+  "url": "https://static.test/ap/ruben",
+  "inbox": "https://static.test/ap/ruben/inbox",
+  "outbox": "https://static.test/ap/ruben/outbox",
+  "following": "https://static.test/ap/ruben/following",
+  "followers": "https://static.test/ap/ruben/followers",
+  "featured": "https://static.test/ap/ruben/featured",
+  "manuallyApprovesFollowers": true,
+  "discoverable": true,
+  "indexable": true,
+  "webfinger": "ruben@static.test",
+  "attachment": [],
+  "tag": []
+}

@@ -2,12 +2,13 @@
 import { esc } from '../ui.js';
 import { ICONS, route } from './cards.js';
 import { createClient } from './data.js';
+import { homeView } from './home-view.js';
 import { profileView } from './profile-view.js';
 import { threadView } from './thread-view.js';
 
 const TAGS = {
   walk: 'Reply walk', root: 'Thread root', post: 'Post', profile: 'Profile', counts: 'Counts', outbox: 'Posts', boost: 'Boosted post',
-  author: 'Author', webfinger: 'WebFinger', listed: 'Listed post', 'api-fallback': 'Mastodon API', 'reply-count': 'Reply count (API)', context: 'Thread list', 'origin-api': 'Reachability', home: 'Your server', probe: 'Reachability',
+  author: 'Author', followed: 'Followed account', following: 'Following list', webfinger: 'WebFinger', listed: 'Listed post', 'api-fallback': 'Mastodon API', 'reply-count': 'Reply count (API)', context: 'Thread list', 'origin-api': 'Reachability', home: 'Your server', probe: 'Reachability',
 };
 const SPARK_BUCKETS = 30;
 const SPARK_MS = 400;
@@ -209,7 +210,7 @@ export function createApp(el, { getProxy, getSession, onExit }) {
         },
         setTitle: text => (view ? setTitle(view, text) : (early = text)),
       };
-      view = (kind === 'post' ? threadView : profileView)(ctx, url);
+      view = ({ post: threadView, home: homeView }[kind] ?? profileView)(ctx, url);
       view.title ??= early;
       view.key = key;
       views.set(key, view);
@@ -248,7 +249,7 @@ export function createApp(el, { getProxy, getSession, onExit }) {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
       e.preventDefault();
       const params = new URL(a.href).searchParams;
-      const kind = params.has('post') ? 'post' : 'profile';
+      const kind = ['post', 'home'].find(k => params.has(k)) ?? 'profile';
       navigate(kind, params.get(kind));
       return;
     }

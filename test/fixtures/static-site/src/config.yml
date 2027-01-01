@@ -1,0 +1,5 @@
+# Served by test/mock-fediverse.mjs, which replaces the *.test origins with its own.
+domain: static.test
+baseUrl: https://static.test/ap/
+html: false
+pageSize: 2

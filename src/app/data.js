@@ -30,6 +30,14 @@ export const Q = {
   OPTIONAL { <${doc}> as:totalItems ?total }
 }`,
   total: doc => `${PREFIX}SELECT ?total WHERE { <${doc}> as:totalItems ?total }`,
+  // The members of a collection or page, inline or in an embedded first page, and where the next ones are.
+  members: doc => `${PREFIX}SELECT ?member ?first ?next ?total WHERE {
+  { <${doc}> as:items/rdf:rest*/rdf:first ?member } UNION { <${doc}> as:items ?member }
+  UNION { <${doc}> as:first/as:items/rdf:rest*/rdf:first ?member } UNION { <${doc}> as:first/as:items ?member }
+  UNION { <${doc}> as:first ?first FILTER(isIRI(?first)) }
+  UNION { <${doc}> as:next ?next } UNION { <${doc}> as:first/as:next ?next }
+  UNION { <${doc}> as:totalItems ?total }
+}`,
   page: doc => `${PREFIX}SELECT ?activity ?type ?object ?published ?next WHERE {
   {
     { <${doc}> as:items/rdf:rest*/rdf:first ?activity } UNION { <${doc}> as:items ?activity FILTER(isIRI(?activity)) }
@@ -117,6 +125,20 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     };
   }
 
+  // An account through its server's Mastodon API, for servers that refuse unsigned requests for actor documents.
+  async function lookupAccount(url, { signal, who = acctOf(url) } = {}) {
+    if (!who) return null;
+    return api(`${new URL(url).origin}/api/v1/accounts/lookup?acct=${encodeURIComponent(who.user)}`, { tag: 'api-fallback', signal }).catch(() => null);
+  }
+
+  // Display details and outbox of an actor whose server refuses unsigned requests for it, but not for its outbox.
+  async function refusedAuthor(url, { signal } = {}) {
+    const account = await lookupAccount(url, { signal });
+    if (!account) return null;
+    const actor = account.uri ?? url;
+    return { actor, username: account.username, name: account.display_name, icon: account.avatar, outbox: `${actor}/outbox`, url: account.url };
+  }
+
   // A profile read with Comunica; when the server refuses unsigned requests, the header comes from its Mastodon API.
   async function profile(input, { signal } = {}) {
     let url = input;
@@ -142,13 +164,12 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
       return p;
     }
     const status = statusOf(url);
-    const who = acct ?? acctOf(url);
-    const account = who && await api(`${new URL(url).origin}/api/v1/accounts/lookup?acct=${encodeURIComponent(who.user)}`, { tag: 'api-fallback', signal }).catch(() => null);
+    const account = await lookupAccount(url, { signal, who: acct ?? acctOf(url) });
     if (!account) throw new Error(status && status !== 200 ? `${new URL(url).host} answered HTTP ${status} for this profile` : 'Could not read this profile');
     return {
       actor: account.uri ?? url, username: account.username, name: account.display_name, summary: account.note, icon: account.avatar, header: account.header,
-      // Mastodon's outbox address; the actor document that names it is the part the server refused.
-      outbox: `${account.uri ?? url}/outbox`, url: account.url, published: account.created_at, host: new URL(url).host,
+      // Mastodon's addresses; the actor document that names them is the part the server refused.
+      outbox: `${account.uri ?? url}/outbox`, following: `${account.uri ?? url}/following`, url: account.url, published: account.created_at, host: new URL(url).host,
       fields: (account.fields ?? []).map(f => ({ name: f.name, value: f.value })),
       counts: { posts: account.statuses_count, followers: account.followers_count, following: account.following_count },
       source: 'api', refused: status,
@@ -185,26 +206,26 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     return n ? { ...n, status: 200 } : { url, status: statusOf(url) };
   }
 
-  // Display name and avatar for a post's author, fetched only when nothing more urgent is waiting.
-  function author(url) {
+  // Display name, avatar and outbox of an actor, by default only when nothing more urgent is waiting.
+  function author(url, { priority = 'low', tag = 'author' } = {}) {
     if (!authors.has(url)) {
-      authors.set(url, select('Read author', Q.actor, url, { tag: 'author', priority: 'low' })
+      authors.set(url, select('Read author', Q.actor, url, { tag, priority })
         .then(rows => (rows.length ? fromRows(rows) : null), () => null));
     }
     return authors.get(url);
   }
 
-  async function outbox(url, { signal } = {}) {
-    const [c = {}] = await select('Read outbox', Q.collection(url), url, { tag: 'outbox', signal });
+  async function outbox(url, { signal, priority } = {}) {
+    const [c = {}] = await select('Read outbox', Q.collection(url), url, { tag: 'outbox', signal, priority });
     if (statusOf(url) !== 200) return { status: statusOf(url) };
     return { status: 200, first: isIri(c.first) ? c.first : url, total: num(c.total) };
   }
 
   // One outbox page: its activities, the posts embedded in it, and the link to the next page.
-  async function page(url, { signal } = {}) {
+  async function page(url, { signal, priority } = {}) {
     const [rows, notes] = await Promise.all([
-      select('Read outbox page', Q.page(url), url, { tag: 'outbox', signal }),
-      notesIn(url, { tag: 'outbox', signal, label: 'Read posts in page' }),
+      select('Read outbox page', Q.page(url), url, { tag: 'outbox', signal, priority }),
+      notesIn(url, { tag: 'outbox', signal, priority, label: 'Read posts in page' }),
     ]);
     const activities = new Map();
     let next = null;
@@ -220,6 +241,34 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     return { status: statusOf(url), items, notes, next: next && next !== url ? next : null };
   }
 
+  // Every member of a collection such as a following list, across its pages, with each new page's members as it arrives.
+  async function members(url, { signal, tag = 'following', max = 2000, onPage = () => {} } = {}) {
+    const found = new Set();
+    const visited = new Set();
+    let total = null;
+    let doc = url;
+    while (doc && !visited.has(doc) && found.size < max) {
+      visited.add(doc);
+      const rows = await select('Read following', Q.members(doc), doc, { tag, signal });
+      if (statusOf(doc) !== 200) return { status: statusOf(doc), members: [...found], total };
+      let next = null;
+      let first = null;
+      const fresh = [];
+      for (const r of rows) {
+        if (isIri(r.member) && !found.has(r.member)) {
+          found.add(r.member);
+          fresh.push(r.member);
+        }
+        if (isIri(r.next)) next = r.next;
+        if (isIri(r.first)) first = r.first;
+        total ??= num(r.total);
+      }
+      if (fresh.length) onPage(fresh, total);
+      doc = next ?? (doc === url ? first : null);
+    }
+    return { status: 200, members: [...found], total };
+  }
+
   // A post's direct replies as its Mastodon server counts them; ActivityPub `replies` collections carry no total.
   async function replyCount(url, { signal } = {}) {
     const u = new URL(url);
@@ -231,5 +280,5 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
 
   const thread = (url, opts) => walkThread(url, { ...opts, fetcher, onQuery });
 
-  return { fetcher, statusOf, profile, note, notesIn, author, outbox, page, thread, api, replyCount };
+  return { fetcher, statusOf, profile, note, notesIn, author, refusedAuthor, members, outbox, page, thread, api, replyCount };
 }
