@@ -1,17 +1,33 @@
 # Thread X-ray
 
-Which fediverse servers know which replies in a Mastodon thread? Thread X-ray answers that from the browser, by querying ActivityPub data as RDF with [Comunica](https://comunica.dev/).
+A read-only fediverse client with no server of its own. It reads profiles, posts, boosts and whole threads straight from each server's public ActivityPub documents, by querying them as RDF with [Comunica](https://comunica.dev/), and it can X-ray a thread to show which servers know which replies.
 
 **Live page:** https://rubensworks.github.io/comunica-mastodon-prototype/
 
-## What it does
+## The client
 
-Paste a link to any public post, or pick one of the examples, and choose a mode:
+Pick an example thread or profile, or paste a post link, a profile link or `@user@server`. The client opens over the page and works like a small Mastodon client: click through from a profile to a post, to a reply, to its author on another server, and back. **Exit** in the top left returns to the examples; the browser's back and forward buttons work, and every view has its own link (`?post=<link>` or `?profile=<link>`).
 
-- **Comunica** (default): Comunica reads each server's ActivityPub documents and follows the reply links across servers. Needs a proxy, see below.
-- **Mastodon API only**: asks the post's own server through its REST API. Works without a proxy, but shows only what that one server knows.
+What each view reads, all with Comunica through one shared cache:
 
-The X-ray finds the thread's root and compares four views of the thread:
+| View | Documents | How |
+| --- | --- | --- |
+| Profile | The actor, its `outbox`, `followers` and `following` collections | Comunica queries; profile fields are `schema:PropertyValue` |
+| Posts | Outbox pages: `Create` activities embed the post, `Announce` (boost) activities only name it | One query per page, plus one query per boosted post on its own server |
+| Thread | The post, its ancestors, then every `replies` collection across servers | Comunica link traversal, streamed: each reply shows as soon as its document arrives, with the time it took |
+
+The bar at the top shows what Comunica is doing: requests made, requests in flight, servers contacted, requests per second and a short history. Clicking it opens **Under the hood**, with each Comunica query (and its SPARQL), how often it ran and how many results it gave, plus the latest requests with their status and timing. On wide screens that panel stays open beside the column.
+
+Some things the client cannot read anonymously, and it says so on the page:
+
+- mastodon.social and a few others answer HTTP 401 to unsigned requests for actor documents. The profile header then comes from the server's Mastodon API (`/api/v1/accounts/lookup`), labelled as such; the posts are still read with Comunica.
+- Servers with authorized fetch (infosec.exchange, GoToSocial by default) also refuse outboxes and posts. Boosts of such posts show as unreadable.
+
+Boosts are read with one Comunica query per boosted post rather than with link traversal: traversal would also follow the links inside each boosted post (activities, collections), which costs requests without adding anything to the timeline.
+
+## The X-ray
+
+After a thread's walk ends, **Run the X-ray** compares four views of it:
 
 | View | How | Engine |
 | --- | --- | --- |
@@ -22,7 +38,9 @@ The X-ray finds the thread's root and compares four views of the thread:
 
 Each post the walk missed is then checked on its own server to explain why: the server needs signed requests, the post is deleted, an ancestor was unreachable, or no parent listed it.
 
-Every run updates the address bar (`?post=<link>`, plus `&mode=api` in API mode), so a result can be shared as a link. The SPARQL queries are shown on the page under "How it works". The examples are listed in `src/examples.js`.
+The SPARQL queries are shown on the page under "How it works". The examples are listed in `src/examples.js`.
+
+Fetched documents are cached for 10 minutes (Comunica also keeps the documents it parsed), so going back to a view or revisiting a thread makes few or no requests. The arrival times of a second walk over the same thread are therefore much shorter than the first.
 
 ## Findings
 
@@ -33,11 +51,11 @@ The [findings page](https://rubensworks.github.io/comunica-mastodon-prototype/fi
 - The root server's `context` collection lists a whole thread in about 1 request. Walking `replies` collections takes about 67.
 - Across the 27 threads that had a `context` collection, the walk found only 1 reply the collection missed.
 
-## Why Comunica mode needs a proxy
+## Why the client needs a proxy
 
-Mastodon sends CORS headers on its REST API, but not on ActivityPub documents such as statuses, `replies` and `contexts`. A browser cannot read those directly, so Comunica mode goes through a proxy. The page uses, in this order: the local proxy that serves it, a proxy URL saved on the page, or the hosted proxy set in `src/config.js` (the live page uses a Cloudflare Worker at `thread-xray-proxy.rubensworks.workers.dev`). Without any of them, Comunica mode explains this and offers the Mastodon API mode instead.
+Mastodon sends CORS headers on its REST API, but not on ActivityPub documents such as statuses, `replies` and `contexts`. A browser cannot read those directly, so the client goes through a proxy. The page uses, in this order: the local proxy that serves it, a proxy URL saved on the page, or the hosted proxy set in `src/config.js` (the live page uses a Cloudflare Worker at `thread-xray-proxy.rubensworks.workers.dev`). Without any of them, the client explains this and how to run one.
 
-[`proxy/`](proxy/) holds the proxy as a Cloudflare Worker, with deploy steps. To run every view locally instead:
+[`proxy/`](proxy/) holds the proxy as a Cloudflare Worker, with deploy steps. To run everything locally instead:
 
 ```sh
 npm ci
@@ -50,19 +68,19 @@ The page detects the local proxy automatically. The local proxy runs the same co
 
 Signing in is optional. The page registers an app on your server with the scopes `read:search read:statuses` and uses PKCE. The token stays in your browser's `localStorage`, and signing out revokes it. Your server then:
 
-- adds its own view of the thread;
+- adds its own view of the thread to the X-ray;
 - fetches replies that need signed requests, through `/api/v2/search?resolve=true`. Your server signs those requests, so no keys are ever in the browser.
 
 ## Development
 
 ```sh
-npm run dev       # Vite dev server on :5173; for live mode, also run `npm run proxy`
+npm run dev       # Vite dev server on :5173; also run `npm run proxy`
                   # and paste http://localhost:8787/proxy?url= as the proxy URL
 npm test          # core logic against a mock fediverse, and the proxy
-npm run build && npm run e2e   # Playwright: both modes, with and without a proxy, mock sign-in, sign out
+npm run build && npm run e2e   # Playwright: profiles, boosts, threads, X-ray, back and exit, sign-in, no proxy
 ```
 
-`npm run e2e` takes `XRAY_REAL=1`, which also runs one of the examples against the real fediverse, and `SHOTS=<dir>`, which saves screenshots.
+`npm run e2e` takes `XRAY_REAL=1`, which also opens an example thread and profile on the real fediverse, and `SHOTS=<dir>`, which saves screenshots.
 
 `npm run collect` records new threads into `public/data/threads.json`. It samples trending posts, runs the X-ray on one thread at a time with pauses in between, and keeps only thread structure. Servers other than the eight trend sources are renamed to numbered pseudonyms. Usernames, links and post text are never stored.
 

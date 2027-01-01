@@ -43,10 +43,12 @@ function send(res, status, text) {
 createServer(async (req, res) => {
   const { pathname } = new URL(req.url, `http://localhost:${PORT}`);
   if (!pathname.startsWith('/proxy')) return serveStatic(res, pathname);
-  const response = await handle(new Request(`http://localhost:${PORT}${req.url}`, { method: req.method, headers: req.headers }));
+  const response = await handle(new Request(`http://localhost:${PORT}${req.url}`, { method: req.method, headers: req.headers }))
+    .catch(error => new Response(`Proxy error: ${error.message}`, { status: 502 }));
   res.writeHead(response.status, Object.fromEntries(response.headers));
-  if (response.body) Readable.fromWeb(response.body).pipe(res);
-  else res.end();
+  if (!response.body) return res.end();
+  // An upstream that stalls mid-body must only end this response, not the whole proxy.
+  Readable.fromWeb(response.body).on('error', () => res.destroy()).pipe(res);
 }).listen(PORT, '127.0.0.1', () => {
   console.log(`Thread X-ray proxy on http://localhost:${PORT}/proxy?url=`);
   console.log(`App (after npm run build): http://localhost:${PORT}/`);

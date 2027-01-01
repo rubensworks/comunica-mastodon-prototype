@@ -1,0 +1,271 @@
+// The client's frame: exit and back, the live request meter, the activity panel, and in-app navigation.
+import { esc } from '../ui.js';
+import { ICONS, route } from './cards.js';
+import { createClient } from './data.js';
+import { profileView } from './profile-view.js';
+import { threadView } from './thread-view.js';
+
+const TAGS = {
+  walk: 'Reply walk', root: 'Thread root', post: 'Post', profile: 'Profile', counts: 'Counts', outbox: 'Posts', boost: 'Boosted post',
+  author: 'Author', webfinger: 'WebFinger', 'api-fallback': 'Mastodon API', context: 'X-ray', 'origin-api': 'X-ray', home: 'Your server', probe: 'X-ray',
+};
+const SPARK_BUCKETS = 30;
+const SPARK_MS = 400;
+const MAX_ROWS = 200;
+const KEEP_VIEWS = 15;
+
+export function createApp(el, { getProxy, getSession, onExit }) {
+  el.innerHTML = `
+  <header class="app-bar">
+    <button type="button" class="exit" title="Back to the examples">${ICONS.exit}<span>Exit</span></button>
+    <div class="app-title"><b>Thread X-ray</b><span>A read-only fediverse client running on Comunica</span></div>
+    <button type="button" class="meter" aria-expanded="false" aria-controls="activity" title="Show what Comunica is fetching">
+      <span class="pulse" aria-hidden="true"></span>
+      <span class="m-stat"><b data-m="requests">0</b> requests</span>
+      <span class="m-stat m-flight"><b data-m="flight">0</b> in flight</span>
+      <span class="m-stat m-wide"><b data-m="hosts">0</b> servers</span>
+      <span class="m-stat"><b data-m="rate">0</b>/s</span>
+      <span class="spark" aria-hidden="true">${'<i></i>'.repeat(SPARK_BUCKETS)}</span>
+    </button>
+  </header>
+  <div class="app-body">
+    <main class="column">
+      <div class="col-head">
+        <button type="button" class="back" hidden>${ICONS.back}<span>Back</span></button>
+        <h1 class="col-title"></h1>
+      </div>
+      <div class="views"></div>
+    </main>
+    <aside class="activity" id="activity" aria-label="Under the hood">
+      <div class="act-head"><h2>Under the hood</h2><button type="button" class="ghost act-close">Close</button></div>
+      <p class="act-lede">Everything this client shows comes from Comunica queries over public ActivityPub documents. These are the requests they make, live.</p>
+      <dl class="act-figs">
+        <div><dt>Requests</dt><dd data-m="requests">0</dd></div>
+        <div><dt>In flight</dt><dd data-m="flight">0</dd></div>
+        <div><dt>Waiting</dt><dd data-m="queued">0</dd></div>
+        <div><dt>Servers</dt><dd data-m="hosts">0</dd></div>
+        <div><dt>Per second</dt><dd data-m="rate">0</dd></div>
+        <div><dt>From cache</dt><dd data-m="cached">0</dd></div>
+      </dl>
+      <h3>Comunica queries</h3>
+      <ul class="queries"></ul>
+      <h3>Requests <span class="muted">newest first</span></h3>
+      <ol class="requests"></ol>
+    </aside>
+  </div>`;
+  const $q = sel => el.querySelector(sel);
+  const viewsEl = $q('.views');
+  const requestsEl = $q('.requests');
+  const queriesEl = $q('.queries');
+  const meterBtn = $q('.meter');
+
+  let client = null;
+  let clientProxy = null;
+  const views = new Map();
+  let current = null;
+
+  // Meter and activity panel.
+  const stats = { requests: 0, cached: 0, hosts: new Set(), starts: [] };
+  const rows = new Map();
+  const groups = new Map();
+  let paintTimer = 0;
+  let idleSince = 0;
+
+  function onRequest(entry, stage) {
+    if (stage === 'cache') stats.cached++;
+    if (stage === 'start') {
+      stats.requests++;
+      stats.hosts.add(entry.host);
+      stats.starts.push(performance.now());
+      const li = document.createElement('li');
+      let path = entry.url;
+      try {
+        const u = new URL(entry.url);
+        path = u.pathname + u.search;
+      } catch {}
+      li.className = 'pending';
+      li.innerHTML = `<span class="st">\u2026</span><span class="where"><b>${esc(entry.host)}</b><span>${esc(path)}</span></span><span class="tag">${esc(TAGS[entry.tag] ?? entry.tag)}</span><span class="ms"></span>`;
+      requestsEl.prepend(li);
+      rows.set(entry, li);
+      while (requestsEl.children.length > MAX_ROWS) requestsEl.lastElementChild.remove();
+    }
+    if (stage === 'end') {
+      const li = rows.get(entry);
+      rows.delete(entry);
+      if (li) {
+        const ok = entry.status === 200;
+        li.className = ok ? 'ok' : entry.status === 401 || entry.status === 403 ? 'signed' : 'bad';
+        li.querySelector('.st').textContent = entry.status > 0 ? entry.status : entry.error === 'timeout' ? 'time' : 'err';
+        li.querySelector('.ms').textContent = `${entry.ms} ms`;
+      }
+    }
+    schedule();
+  }
+
+  function onQuery(label, sparql) {
+    const g = groups.get(label) ?? groups.set(label, { label, total: 0, running: 0, results: 0, sparql, li: null }).get(label);
+    g.total++;
+    g.running++;
+    g.sparql = sparql;
+    g.at = performance.now();
+    schedule();
+    return n => {
+      g.running--;
+      g.results += n;
+      schedule();
+    };
+  }
+
+  function paintQueries() {
+    const list = [...groups.values()].sort((a, b) => (b.running > 0) - (a.running > 0) || b.at - a.at);
+    list.forEach((g, i) => {
+      if (!g.li) {
+        g.li = document.createElement('li');
+        g.li.innerHTML = '<details><summary><span class="ql"></span><span class="qn"></span></summary><pre><code></code></pre></details>';
+        g.li.querySelector('.ql').textContent = g.label;
+      }
+      g.li.classList.toggle('running', g.running > 0);
+      g.li.querySelector('.qn').textContent = `${g.total}\u00d7${g.running ? `, ${g.running} running` : ''}, ${g.results} result${g.results === 1 ? '' : 's'}`;
+      const code = g.li.querySelector('code');
+      if (!g.li.firstElementChild.open && code.textContent !== g.sparql) code.textContent = g.sparql;
+      if (queriesEl.children[i] !== g.li) queriesEl.insertBefore(g.li, queriesEl.children[i] ?? null);
+    });
+  }
+
+  function paint() {
+    paintTimer = 0;
+    const now = performance.now();
+    stats.starts = stats.starts.filter(t => now - t < SPARK_BUCKETS * SPARK_MS);
+    const { active = 0, queued = 0 } = client?.fetcher.pending() ?? {};
+    const rate = stats.starts.filter(t => now - t < 3000).length / 3;
+    const values = { requests: stats.requests, flight: active, queued, hosts: stats.hosts.size, rate: rate < 10 ? rate.toFixed(1) : Math.round(rate), cached: stats.cached };
+    for (const node of el.querySelectorAll('[data-m]')) node.textContent = values[node.dataset.m];
+    const buckets = new Array(SPARK_BUCKETS).fill(0);
+    for (const t of stats.starts) buckets[Math.min(SPARK_BUCKETS - 1, Math.floor((now - t) / SPARK_MS))]++;
+    const top = Math.max(4, ...buckets);
+    $q('.spark').querySelectorAll('i').forEach((bar, i) => { bar.style.height = `${(100 * buckets[SPARK_BUCKETS - 1 - i]) / top}%`; });
+    const busy = active + queued > 0;
+    meterBtn.classList.toggle('busy', busy);
+    paintQueries();
+    if (busy || stats.starts.length) idleSince = now;
+    if (now - idleSince < SPARK_BUCKETS * SPARK_MS + 500) paintTimer = setTimeout(paint, 250);
+  }
+  const schedule = () => { paintTimer ||= setTimeout(paint, 100); };
+
+  const toggleActivity = open => {
+    el.classList.toggle('show-activity', open);
+    meterBtn.setAttribute('aria-expanded', String(open));
+  };
+  meterBtn.onclick = () => toggleActivity(!el.classList.contains('show-activity'));
+  $q('.act-close').onclick = () => toggleActivity(false);
+  $q('.exit').onclick = () => onExit();
+  $q('.back').onclick = () => history.back();
+
+  // Views.
+  function setTitle(view, text) {
+    view.title = text;
+    if (view === current) {
+      $q('.col-title').textContent = text;
+      document.title = `${text} \u00b7 Thread X-ray`;
+    }
+  }
+
+  function ensureClient() {
+    const proxy = getProxy();
+    if (!client || clientProxy !== proxy) {
+      client = createClient({ proxy, onRequest, onQuery });
+      clientProxy = proxy;
+      for (const v of views.values()) v.dispose();
+      views.clear();
+    }
+    return client;
+  }
+
+  function leave() {
+    if (!current) return;
+    current.scrollY = scrollY;
+    if (!current.done()) {
+      current.dispose();
+      views.delete(current.key);
+    }
+    current.el.remove();
+    current = null;
+  }
+
+  function show(kind, url, { fromHistory = false } = {}) {
+    ensureClient();
+    leave();
+    const key = `${kind} ${url}`;
+    let view = views.get(key);
+    const reused = !!view;
+    if (!view) {
+      let early = '';
+      const ctx = {
+        client, session: getSession(), navigate, replace,
+        setTitle: text => (view ? setTitle(view, text) : (early = text)),
+      };
+      view = (kind === 'post' ? threadView : profileView)(ctx, url);
+      view.title ??= early;
+      view.key = key;
+      views.set(key, view);
+      if (views.size > KEEP_VIEWS) {
+        const [oldest] = views.values();
+        oldest.dispose();
+        views.delete(oldest.key);
+      }
+    }
+    current = view;
+    viewsEl.replaceChildren(view.el);
+    setTitle(view, view.title ?? '');
+    $q('.back').hidden = !(history.state?.depth > 0);
+    scrollTo(0, reused && fromHistory ? view.scrollY ?? 0 : 0);
+    schedule();
+  }
+
+  function navigate(kind, url) {
+    history.pushState({ app: true, depth: (history.state?.depth ?? 0) + 1 }, '', route(kind, url));
+    show(kind, url);
+  }
+  function replace(kind, url) {
+    history.replaceState({ ...history.state, app: true }, '', route(kind, url));
+    show(kind, url);
+  }
+
+  el.addEventListener('click', e => {
+    const reveal = e.target.closest('.reveal');
+    if (reveal) {
+      reveal.closest('.cw, .hider')?.classList.toggle('open');
+      if (reveal.closest('.cw')) reveal.textContent = reveal.closest('.cw').classList.contains('open') ? 'Show less' : 'Show more';
+      return;
+    }
+    const a = e.target.closest('a[data-nav]');
+    if (a) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+      e.preventDefault();
+      const params = new URL(a.href).searchParams;
+      const kind = params.has('post') ? 'post' : 'profile';
+      navigate(kind, params.get(kind));
+      return;
+    }
+    // Like Mastodon: a click on a post's background opens its thread.
+    const card = e.target.closest('article.status[data-url]');
+    if (card && !card.classList.contains('focus') && !card.classList.contains('unreadable')
+      && !e.target.closest('a, button, video, audio, summary, details') && !getSelection()?.toString()) {
+      navigate('post', card.dataset.url);
+    }
+  });
+
+  return {
+    show,
+    message(html) {
+      leave();
+      viewsEl.innerHTML = html;
+      $q('.col-title').textContent = '';
+      $q('.back').hidden = true;
+    },
+    hide() {
+      leave();
+      toggleActivity(false);
+    },
+  };
+}

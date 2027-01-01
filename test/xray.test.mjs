@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startMockFediverse } from './mock-fediverse.mjs';
-import { xray } from '../src/core/xray.js';
+import { xray, walkThread } from '../src/core/xray.js';
 import { anonymize } from '../src/core/anonymize.js';
 
 test('classifies every post of the mock thread', async t => {
@@ -43,6 +43,21 @@ test('reports the root, then each reply while the walk is still running', async 
   assert.equal(replies.find(e => e[1] === m.dan)[3], m.bob, 'parent known when reported');
 });
 
+test('reports the post and its ancestors first, and compares only on demand', async t => {
+  const m = await startMockFediverse();
+  t.after(() => m.close());
+  const posts = [];
+  const phases = [];
+  const thread = await walkThread(m.dan, { timeoutMs: 5000, onPhase: p => phases.push(p), onPost: p => posts.push([p.url, p.parent, phases.at(-1)]) });
+  assert.equal(thread.root, m.root);
+  assert.equal(thread.focus, m.dan);
+  assert.deepEqual(posts, [[m.dan, m.bob, 'root'], [m.bob, m.root, 'root']]);
+  assert.deepEqual(phases, ['root', 'walk'], 'nothing beyond the walk yet');
+  const result = await thread.compare();
+  assert.ok(phases.includes('context') && phases.includes('probe'));
+  assert.equal(result.posts.find(p => p.url === m.carol).reason, 'signed-fetch');
+});
+
 test('stops making requests once cancelled', async t => {
   const m = await startMockFediverse();
   t.after(() => m.close());
@@ -74,16 +89,6 @@ test('adds the signed-in home server view', async t => {
   const r = await xray(m.root, { timeoutMs: 5000, home: { origin: m.A, token: 'tok' } });
   assert.equal(r.strategies.home.count, 2);
   assert.equal(r.posts.find(p => p.url === m.dan).inHome, true);
-});
-
-test('without ActivityPub access only the APIs are used', async t => {
-  const m = await startMockFediverse();
-  t.after(() => m.close());
-  const r = await xray(`${m.A}/@alice/1`, { timeoutMs: 5000, activityPub: false });
-  assert.equal(r.root, m.root);
-  assert.equal(r.strategies.walk.available, false);
-  assert.equal(r.strategies['origin-api'].count, 2);
-  assert.ok(r.posts.filter(p => p.url !== m.root).every(p => p.reason === 'unchecked'));
 });
 
 test('anonymized output keeps no usernames, links or text', async t => {

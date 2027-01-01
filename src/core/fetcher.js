@@ -5,8 +5,11 @@ export const AP_ACCEPT = 'application/activity+json, application/ld+json;q=0.9';
 import { CONTEXTS } from './contexts.js';
 
 const bundledContext = url => CONTEXTS[url.replace(/^http:/, 'https:').replace(/#.*$/, '')];
+// Statuses that say something about the document itself, so asking again soon would not change them.
+const CACHEABLE = new Set([200, 401, 403, 404, 410]);
 
-// Polite fetch wrapper: per-host and global concurrency limits, timeouts, optional proxy, and a request log.
+// Polite fetch wrapper: per-host and global concurrency limits, timeouts, optional proxy, a request log,
+// and optionally a cache that also merges concurrent requests for the same document.
 export function createFetcher({
   fetch: baseFetch = globalThis.fetch.bind(globalThis),
   proxy = '',
@@ -16,69 +19,141 @@ export function createFetcher({
   userAgent = '',
   onRequest = () => {},
   signal,
+  cache = false,
+  cacheMs = 10 * 60 * 1000,
+  cacheSize = 800,
 } = {}) {
   const log = [];
   const queue = [];
   const hostActive = new Map();
+  const store = new Map();
   let active = 0;
   signal?.addEventListener('abort', () => {
-    for (const job of queue.splice(0)) job.reject(signal.reason);
+    for (const job of [...queue]) job.cancel(signal.reason);
   }, { once: true });
 
   function pump() {
-    for (let i = 0; i < queue.length && active < maxActive; i++) {
-      const job = queue[i];
-      if ((hostActive.get(job.host) ?? 0) >= perHost) continue;
-      queue.splice(i--, 1);
-      active++;
-      hostActive.set(job.host, (hostActive.get(job.host) ?? 0) + 1);
-      job.run().finally(() => {
-        active--;
-        hostActive.set(job.host, hostActive.get(job.host) - 1);
-        pump();
-      });
+    for (const low of [false, true]) {
+      for (let i = 0; i < queue.length && active < maxActive; i++) {
+        const job = queue[i];
+        if (job.low !== low || (hostActive.get(job.host) ?? 0) >= perHost) continue;
+        queue.splice(i--, 1);
+        active++;
+        hostActive.set(job.host, (hostActive.get(job.host) ?? 0) + 1);
+        job.run().finally(() => {
+          active--;
+          hostActive.set(job.host, hostActive.get(job.host) - 1);
+          pump();
+        });
+      }
     }
   }
 
-  function forTag(tag, { direct = false } = {}) {
+  // One network request, shared by every caller that asks for the same document while it is pending.
+  function createJob({ url, host, tag, init, headers, direct, low, key }) {
+    const controller = new AbortController();
+    const job = { host, low, waiters: 0 };
+    job.result = new Promise((resolve, reject) => {
+      job.cancel = reason => {
+        const i = queue.indexOf(job);
+        if (i >= 0) {
+          queue.splice(i, 1);
+          reject(reason);
+        }
+        controller.abort(reason);
+      };
+      job.run = async () => {
+        const stop = [controller.signal, signal].find(s => s?.aborted);
+        if (stop) return reject(stop.reason);
+        const entry = { url, host, tag, status: 0, ms: 0 };
+        const t0 = Date.now();
+        log.push(entry);
+        onRequest(entry, 'start');
+        try {
+          const useProxy = proxy && !direct;
+          const signals = AbortSignal.any([controller.signal, signal, AbortSignal.timeout(timeoutMs)].filter(Boolean));
+          const res = await baseFetch(useProxy ? proxy + encodeURIComponent(url) : url, { ...init, headers, signal: signals });
+          const body = await res.arrayBuffer();
+          entry.status = res.status;
+          entry.ms = Date.now() - t0;
+          onRequest(entry, 'end');
+          resolve({ status: res.status, statusText: res.statusText, headers: [...res.headers], body, url: useProxy ? url : res.url || url });
+        } catch (error) {
+          entry.status = -1;
+          entry.error = error.name === 'TimeoutError' ? 'timeout' : (error.message || error.name);
+          entry.ms = Date.now() - t0;
+          onRequest(entry, 'end');
+          reject(error);
+        }
+      };
+    });
+    if (key) {
+      store.set(key, { at: Date.now(), job });
+      job.result.then(record => {
+        if (!CACHEABLE.has(record.status)) store.delete(key);
+        else if (store.size > cacheSize) store.delete(store.keys().next().value);
+      }, () => store.delete(key));
+    }
+    queue.push(job);
+    pump();
+    return job;
+  }
+
+  function forTag(tag, { direct = false, priority = 'normal', signal: callSignal } = {}) {
     return (input, init = {}) => {
       const url = typeof input === 'string' ? input : (input.url ?? String(input));
       const context = bundledContext(url);
       if (context) return Promise.resolve(withUrl(new Response(JSON.stringify(context), { headers: { 'content-type': 'application/ld+json' } }), url));
+      const stop = [signal, callSignal, init.signal].find(s => s?.aborted);
+      if (stop) return Promise.reject(stop.reason);
       const host = new URL(url).host;
-      if (signal?.aborted) return Promise.reject(signal.reason);
+      const headers = new Headers(init.headers);
+      if (userAgent) headers.set('user-agent', userAgent);
+      if (headers.get('accept')?.includes('application/n-quads')) headers.set('accept', AP_ACCEPT);
+      const key = cache && !headers.has('authorization') ? `${direct ? 'direct' : 'proxy'} ${headers.get('accept')} ${url}` : null;
+      let hit = key && store.get(key);
+      if (hit && Date.now() - hit.at > cacheMs) {
+        store.delete(key);
+        hit = null;
+      }
+      const job = hit?.job ?? createJob({ url, host, tag, init, headers, direct, low: priority === 'low', key });
+      job.waiters++;
       return new Promise((resolve, reject) => {
-        queue.push({ host, reject, run: async () => {
-          const entry = { url, host, tag, status: 0, ms: 0 };
-          const t0 = Date.now();
-          log.push(entry);
-          onRequest(entry, 'start');
-          const timeout = AbortSignal.timeout(timeoutMs);
-          const signals = AbortSignal.any([init.signal, signal, timeout].filter(Boolean));
-          try {
-            const headers = new Headers(init.headers);
-            if (userAgent) headers.set('user-agent', userAgent);
-            if (headers.get('accept')?.includes('application/n-quads')) headers.set('accept', AP_ACCEPT);
-            const useProxy = proxy && !direct;
-            const res = await baseFetch(useProxy ? proxy + encodeURIComponent(url) : url, { ...init, headers, signal: signals });
-            entry.status = res.status;
-            entry.ms = Date.now() - t0;
-            onRequest(entry, 'end');
-            resolve(useProxy ? withUrl(res, url) : res);
-          } catch (error) {
-            entry.status = -1;
-            entry.error = error.name === 'TimeoutError' ? 'timeout' : (error.message || error.name);
-            entry.ms = Date.now() - t0;
-            onRequest(entry, 'end');
-            reject(error);
+        let settled = false;
+        const settle = () => {
+          if (settled) return false;
+          settled = true;
+          job.waiters--;
+          return true;
+        };
+        for (const s of [callSignal, init.signal].filter(Boolean)) {
+          s.addEventListener('abort', () => {
+            if (!settle()) return;
+            if (job.waiters === 0) job.cancel(s.reason);
+            reject(s.reason);
+          }, { once: true });
+        }
+        job.result.then(record => {
+          if (!settle()) return;
+          if (hit) {
+            const entry = { url, host, tag, status: record.status, ms: 0, cached: true };
+            log.push(entry);
+            onRequest(entry, 'cache');
           }
-        } });
-        pump();
+          resolve(toResponse(record));
+        }, error => settle() && reject(error));
       });
     };
   }
 
-  return { forTag, log };
+  return { forTag, log, pending: () => ({ active, queued: queue.length }) };
+}
+
+const NO_BODY = new Set([101, 204, 205, 304]);
+function toResponse(record) {
+  const res = new Response(NO_BODY.has(record.status) ? null : record.body.slice(0), { status: record.status, statusText: record.statusText, headers: record.headers });
+  Object.defineProperty(res, 'url', { value: record.url });
+  return res;
 }
 
 // A proxied response must report the original URL, since Comunica uses it as the document IRI.

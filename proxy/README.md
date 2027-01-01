@@ -1,6 +1,6 @@
 # Hosted proxy
 
-Comunica mode reads Mastodon's ActivityPub documents, which carry no CORS headers, so browsers need a proxy to read them. This folder is that proxy as a Cloudflare Worker. `scripts/proxy.mjs` runs the same `handler.js` locally.
+The client reads Mastodon's ActivityPub documents, which carry no CORS headers, so browsers need a proxy to read them. This folder is that proxy as a Cloudflare Worker. `scripts/proxy.mjs` runs the same `handler.js` locally.
 
 The proxy:
 

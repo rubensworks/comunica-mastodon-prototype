@@ -61,15 +61,33 @@ async function select(engine, query, sources, fetch) {
 
 // Runs every strategy for one thread and classifies each post by who knows about it.
 export async function xray(input, opts = {}) {
+  const thread = await walkThread(input, opts);
+  return thread.compare();
+}
+
+// Finds the thread's root and walks its replies; compare() then runs the other strategies on the result.
+export async function walkThread(input, opts = {}) {
   const {
     proxy = '', fetch, perHost, maxActive, timeoutMs, userAgent,
-    home = null, onRequest = () => {}, onPhase = () => {}, onRoot = () => {}, onReply = () => {}, maxWalkMs = 120000, activityPub = true,
+    home = null, onRequest = () => {}, onPhase = () => {}, onRoot = () => {}, onPost = () => {}, onReply = () => {}, maxWalkMs = 120000,
     signal,
   } = opts;
-  const fetcher = createFetcher({ fetch, proxy, perHost, maxActive, timeoutMs, userAgent, onRequest, signal });
-  const enter = name => {
+  const fetcher = opts.fetcher ?? createFetcher({ fetch, proxy, perHost, maxActive, timeoutMs, userAgent, onRequest, signal });
+  let enter = name => {
     signal?.throwIfAborted();
     onPhase(name);
+  };
+  let tagged = (tag, options = {}) => fetcher.forTag(tag, { ...options, signal });
+  const track = opts.onQuery ?? (() => () => {});
+  const ask = async (label, query, sources, fetch) => {
+    const done = track(label, query);
+    let rows = [];
+    try {
+      rows = await select(base, query, sources, fetch);
+      return rows;
+    } finally {
+      done(rows.length);
+    }
   };
   const statusOf = url => {
     const hits = fetcher.log.filter(e => e.url === url && e.tag !== 'origin-api' && e.tag !== 'home');
@@ -89,7 +107,7 @@ export async function xray(input, opts = {}) {
     } catch (error) {
       strategies[name] = { available: false, reason: error.message, ms: Date.now() - t0 };
     }
-    const mine = fetcher.log.slice(before).filter(e => e.tag === name);
+    const mine = fetcher.log.slice(before).filter(e => e.tag === name && !e.cached);
     strategies[name].requests = mine.length;
     strategies[name].hosts = new Set(mine.map(e => e.host)).size;
   };
@@ -97,39 +115,35 @@ export async function xray(input, opts = {}) {
   // 1. Find the thread's root by following inReplyTo upwards.
   const base = new BaseEngine();
   const readPost = async (url, tag) => {
-    const [row = {}] = await select(base, QUERIES.post(url), [url], fetcher.forTag(tag));
+    const [row = {}] = await ask('Read post', QUERIES.post(url), [url], tagged(tag));
     return { status: statusOf(url), ...row };
   };
   enter('root');
-  let root = input;
-  let rootInfo = { status: null };
+  const chain = [];
   let rootApi = null;
-  if (activityPub) {
-    const ids = await select(base, QUERIES.canonical(input), [input], fetcher.forTag('root'));
-    root = ids.find(r => r.id === input)?.id ?? ids[0]?.id ?? input;
-    rootInfo = await readPost(root, 'root');
-    if (rootInfo.status === null) rootInfo.status = statusOf(input);
-    let blocked = rootInfo.status !== 200;
-    for (let hops = 0; rootInfo.parent && hops < 25; hops++) {
-      const up = await readPost(rootInfo.parent, 'root');
-      if (up.status !== 200) {
-        blocked = true;
-        break;
-      }
-      root = rootInfo.parent;
-      rootInfo = up;
+  const ids = await ask('Find the post', QUERIES.canonical(input), [input], tagged('root'));
+  let root = ids.find(r => r.id === input)?.id ?? ids[0]?.id ?? input;
+  const focus = root;
+  let rootInfo = await readPost(root, 'root');
+  if (rootInfo.status === null) rootInfo.status = statusOf(input);
+  let blocked = rootInfo.status !== 200;
+  for (let hops = 0; rootInfo.parent && hops < 25; hops++) {
+    const up = await readPost(rootInfo.parent, 'root');
+    if (up.status !== 200) {
+      blocked = true;
+      break;
     }
-    // A server that requires signed requests hides the way up, but its Mastodon API may still name the root.
-    if (blocked) {
-      rootApi = await rootViaOriginApi(input, fetcher.forTag('root', { direct: true })).catch(() => null);
-      if (rootApi && rootApi.uri !== root) {
-        root = rootApi.uri;
-        rootInfo = await readPost(root, 'root');
-      }
+    chain.push([root, rootInfo]);
+    root = rootInfo.parent;
+    rootInfo = up;
+  }
+  // A server that requires signed requests hides the way up, but its Mastodon API may still name the root.
+  if (blocked) {
+    rootApi = await rootViaOriginApi(input, tagged('root', { direct: true })).catch(() => null);
+    if (rootApi && rootApi.uri !== root) {
+      root = rootApi.uri;
+      rootInfo = await readPost(root, 'root');
     }
-  } else {
-    rootApi = await rootViaOriginApi(input, fetcher.forTag('root', { direct: true }));
-    root = rootApi.uri;
   }
   const rootPost = post(root);
   rootPost.parent = null;
@@ -139,20 +153,28 @@ export async function xray(input, opts = {}) {
     rootPost.apiContent = rootApi.content;
     rootPost.author = acctOf(rootApi, root) ?? rootPost.author;
   }
-  onRoot(rootPost, rootInfo.status);
-  const noAp = { available: false, skipped: true, reason: 'Runs only in Comunica mode' };
+  onRoot(rootPost, rootInfo.status, chain[0]?.[0] ?? root);
+  for (const [url, info] of chain) {
+    const p = post(url);
+    p.parent = info.parent;
+    p.content = info.content;
+    p.published = info.published;
+    onPost(p);
+  }
 
   // 2. Walk the replies collections from the root with Comunica link traversal, reporting replies as they arrive.
   enter('walk');
   await timed('walk', async () => {
-    if (!activityPub) return noAp;
     if (rootInfo.status !== 200) return { available: false, reason: `Root post answered HTTP ${rootInfo.status}` };
     const t0 = Date.now();
     const traversal = new TraversalEngine();
-    const stream = await traversal.queryBindings(QUERIES.walk(root), { sources: [root], fetch: fetcher.forTag('walk'), lenient: true });
+    const walkDone = track('Reply walk (link traversal)', QUERIES.walk(root));
+    let rows = 0;
+    const stream = await traversal.queryBindings(QUERIES.walk(root), { sources: [root], fetch: tagged('walk'), lenient: true });
     // A reply counts once its inReplyTo arrives; content and published may come just before or after it.
     const pending = new Map();
     const onRow = b => {
+      rows++;
       const row = Object.fromEntries([...b].map(([k, v]) => [k.value, v.value]));
       if (!row.reply || row.reply === root) return;
       const known = posts.get(row.reply)?.inWalk ? posts.get(row.reply) : (pending.get(row.reply) ?? pending.set(row.reply, {}).get(row.reply));
@@ -177,92 +199,103 @@ export async function xray(input, opts = {}) {
       stream.on('end', () => { clearTimeout(timer); resolve(); });
       stream.on('error', () => { clearTimeout(timer); resolve(); });
     });
+    walkDone(rows);
     return { available: true, count: [...posts.values()].filter(p => p.inWalk).length };
   });
 
-  // 3. The context owner's list (FEP-7888 / FEP-f228), read with Comunica base.
-  enter('context');
-  await timed('context', async () => {
-    if (!activityPub) return noAp;
-    if (!rootInfo.context) return { available: false, reason: rootInfo.status === 200 ? 'Root post has no context collection' : `Root post answered HTTP ${rootInfo.status}` };
-    const tag = fetcher.forTag('context');
-    const [owner] = await select(base, QUERIES.contextOwner(rootInfo.context), [rootInfo.context], tag);
-    const todo = [rootInfo.context];
-    const seen = new Set();
-    let count = 0;
-    while (todo.length && seen.size < 30) {
-      const doc = todo.shift();
-      if (seen.has(doc)) continue;
-      seen.add(doc);
-      for (const { item } of await select(base, QUERIES.contextItems(doc), [doc], tag)) {
-        if (!/^https?:/.test(item)) continue;
-        post(item).inContext = true;
-        count++;
+  // The other strategies, on demand; they can run with their own signal and home server.
+  const compare = async (more = {}) => {
+    const { home: compareHome = home, signal: compareSignal = signal, onPhase: comparePhase = onPhase } = more;
+    enter = name => {
+      compareSignal?.throwIfAborted();
+      comparePhase(name);
+    };
+    tagged = (tag, options = {}) => fetcher.forTag(tag, { ...options, signal: compareSignal });
+    // 3. The context owner's list (FEP-7888 / FEP-f228), read with Comunica base.
+    enter('context');
+    await timed('context', async () => {
+      if (!rootInfo.context) return { available: false, reason: rootInfo.status === 200 ? 'Root post has no context collection' : `Root post answered HTTP ${rootInfo.status}` };
+      const tag = tagged('context');
+      const [owner] = await ask('X-ray: context owner', QUERIES.contextOwner(rootInfo.context), [rootInfo.context], tag);
+      const todo = [rootInfo.context];
+      const seen = new Set();
+      let count = 0;
+      while (todo.length && seen.size < 30) {
+        const doc = todo.shift();
+        if (seen.has(doc)) continue;
+        seen.add(doc);
+        for (const { item } of await ask('X-ray: server\u2019s list', QUERIES.contextItems(doc), [doc], tag)) {
+          if (!/^https?:/.test(item)) continue;
+          post(item).inContext = true;
+          count++;
+        }
+        for (const { next } of await ask('X-ray: server\u2019s list', QUERIES.contextNext(doc), [doc], tag)) {
+          if (/^https?:/.test(next) && !seen.has(next)) todo.push(next);
+        }
       }
-      for (const { next } of await select(base, QUERIES.contextNext(doc), [doc], tag)) {
-        if (/^https?:/.test(next) && !seen.has(next)) todo.push(next);
-      }
-    }
-    if (statusOf(rootInfo.context) !== 200) return { available: false, reason: `Context collection answered HTTP ${statusOf(rootInfo.context)}` };
-    return { available: true, url: rootInfo.context, owner: owner?.owner ?? null, count: count - (posts.get(root)?.inContext ? 1 : 0) };
-  });
+      if (statusOf(rootInfo.context) !== 200) return { available: false, reason: `Context collection answered HTTP ${statusOf(rootInfo.context)}` };
+      return { available: true, url: rootInfo.context, owner: owner?.owner ?? null, count: count - (posts.get(root)?.inContext ? 1 : 0) };
+    });
 
-  // 4. The origin server's Mastodon API: not ActivityPub, but a useful reference.
-  enter('origin-api');
-  await timed('origin-api', async () => {
-    const id = root.match(MASTODON_STATUS)?.[1];
-    if (!id) return { available: false, reason: 'Root is not a Mastodon-style status URL' };
-    const res = await fetcher.forTag('origin-api', { direct: true })(`${new URL(root).origin}/api/v1/statuses/${id}/context`, { headers: { accept: 'application/json' } });
-    if (!res.ok) return { available: false, reason: `Origin API answered HTTP ${res.status}` };
-    const { descendants = [] } = await res.json();
-    const byId = new Map([[id, root], ...descendants.map(s => [s.id, s.uri])]);
-    for (const s of descendants) {
-      const p = post(s.uri);
-      p.inOriginApi = true;
-      if (p.parent === undefined && byId.has(s.in_reply_to_id)) p.parent = byId.get(s.in_reply_to_id);
-      p.apiContent ??= s.content;
-      p.published ??= s.created_at;
-      p.author = acctOf(s, root) ?? p.author;
-    }
-    return { available: true, count: descendants.length };
-  });
-
-  // 5. Optional: the signed-in user's home server, which fetches with signed requests.
-  if (home) {
-    enter('home');
-    await timed('home', async () => {
-      const homeFetch = fetcher.forTag('home', { direct: true });
-      const api = (path, init = {}) => homeFetch(`${home.origin}${path}`, { ...init, headers: { authorization: `Bearer ${home.token}`, accept: 'application/json', ...init.headers } });
-      const found = await api(`/api/v2/search?type=statuses&resolve=true&limit=1&q=${encodeURIComponent(root)}`);
-      if (!found.ok) return { available: false, reason: `Search answered HTTP ${found.status}` };
-      const [status] = (await found.json()).statuses ?? [];
-      if (!status) return { available: false, reason: 'Your server could not resolve the root post' };
-      const ctx = await api(`/api/v1/statuses/${status.id}/context`);
-      if (!ctx.ok) return { available: false, reason: `Context answered HTTP ${ctx.status}` };
-      const { descendants = [] } = await ctx.json();
-      const byId = new Map([[status.id, root], ...descendants.map(s => [s.id, s.uri])]);
+    // 4. The origin server's Mastodon API: not ActivityPub, but a useful reference.
+    enter('origin-api');
+    await timed('origin-api', async () => {
+      const id = root.match(MASTODON_STATUS)?.[1];
+      if (!id) return { available: false, reason: 'Root is not a Mastodon-style status URL' };
+      const res = await tagged('origin-api', { direct: true })(`${new URL(root).origin}/api/v1/statuses/${id}/context`, { headers: { accept: 'application/json' } });
+      if (!res.ok) return { available: false, reason: `Origin API answered HTTP ${res.status}` };
+      const { descendants = [] } = await res.json();
+      const byId = new Map([[id, root], ...descendants.map(s => [s.id, s.uri])]);
       for (const s of descendants) {
         const p = post(s.uri);
-        p.inHome = true;
+        p.inOriginApi = true;
         if (p.parent === undefined && byId.has(s.in_reply_to_id)) p.parent = byId.get(s.in_reply_to_id);
-        p.homeContent ??= s.content;
+        p.apiContent ??= s.content;
         p.published ??= s.created_at;
+        p.author = acctOf(s, root) ?? p.author;
       }
-      return { available: true, origin: home.origin, count: descendants.length, asyncRefresh: ctx.headers.get('mastodon-async-refresh') };
+      return { available: true, count: descendants.length };
     });
-  }
 
-  // 6. Probe posts that no ActivityPub strategy fetched, so we know why the walk missed them.
-  enter('probe');
-  const unprobed = activityPub ? [...posts.values()].filter(p => p.url !== root && statusOf(p.url) === null) : [];
-  await Promise.all(unprobed.map(async p => {
-    const info = await readPost(p.url, 'probe').catch(() => ({ status: statusOf(p.url) }));
-    if (p.parent === undefined && info.parent) p.parent = info.parent;
-    p.content ??= info.content;
-  }));
+    // 5. Optional: the signed-in user's home server, which fetches with signed requests.
+    if (compareHome) {
+      enter('home');
+      await timed('home', async () => {
+        const homeFetch = tagged('home', { direct: true });
+        const api = (path, init = {}) => homeFetch(`${compareHome.origin}${path}`, { ...init, headers: { authorization: `Bearer ${compareHome.token}`, accept: 'application/json', ...init.headers } });
+        const found = await api(`/api/v2/search?type=statuses&resolve=true&limit=1&q=${encodeURIComponent(root)}`);
+        if (!found.ok) return { available: false, reason: `Search answered HTTP ${found.status}` };
+        const [status] = (await found.json()).statuses ?? [];
+        if (!status) return { available: false, reason: 'Your server could not resolve the root post' };
+        const ctx = await api(`/api/v1/statuses/${status.id}/context`);
+        if (!ctx.ok) return { available: false, reason: `Context answered HTTP ${ctx.status}` };
+        const { descendants = [] } = await ctx.json();
+        const byId = new Map([[status.id, root], ...descendants.map(s => [s.id, s.uri])]);
+        for (const s of descendants) {
+          const p = post(s.uri);
+          p.inHome = true;
+          if (p.parent === undefined && byId.has(s.in_reply_to_id)) p.parent = byId.get(s.in_reply_to_id);
+          p.homeContent ??= s.content;
+          p.published ??= s.created_at;
+        }
+        return { available: true, origin: compareHome.origin, count: descendants.length, asyncRefresh: ctx.headers.get('mastodon-async-refresh') };
+      });
+    }
 
-  signal?.throwIfAborted();
-  return assemble({ input, root, rootInfo, posts, strategies, log: fetcher.log, statusOf, activityPub });
+    // 6. Probe posts that no ActivityPub strategy fetched, so we know why the walk missed them.
+    enter('probe');
+    const unprobed = [...posts.values()].filter(p => p.url !== root && statusOf(p.url) === null);
+    await Promise.all(unprobed.map(async p => {
+      const info = await readPost(p.url, 'probe').catch(() => ({ status: statusOf(p.url) }));
+      if (p.parent === undefined && info.parent) p.parent = info.parent;
+      p.content ??= info.content;
+    }));
+
+    compareSignal?.throwIfAborted();
+    return assemble({ input, root, rootInfo, posts, strategies, log: fetcher.log, statusOf });
+  };
+
+  return { root, focus, rootPost, rootStatus: rootInfo.status, posts, strategies, fetcher, compare };
 }
 
 const acctOf = (status, root) => {
@@ -274,7 +307,7 @@ const acctOf = (status, root) => {
 async function rootViaOriginApi(input, fetch) {
   const u = new URL(input);
   const id = u.pathname.match(/\/(\d+)\/?$/)?.[1];
-  if (!id) throw new Error('The Mastodon API mode only supports Mastodon post links');
+  if (!id) throw new Error('Not a Mastodon post link');
   const res = await fetch(`${u.origin}/api/v1/statuses/${id}/context`, { headers: { accept: 'application/json' } });
   if (!res.ok) throw new Error(`${u.host} answered HTTP ${res.status} for this post`);
   const { ancestors = [] } = await res.json();
@@ -284,7 +317,7 @@ async function rootViaOriginApi(input, fetch) {
   return self.json();
 }
 
-function assemble({ input, root, rootInfo, posts, strategies, log, statusOf, activityPub }) {
+function assemble({ input, root, rootInfo, posts, strategies, log, statusOf }) {
   const list = [...posts.values()];
   for (const p of list) {
     p.status = p.url === root ? rootInfo.status : statusOf(p.url);
@@ -294,14 +327,13 @@ function assemble({ input, root, rootInfo, posts, strategies, log, statusOf, act
   for (const p of list) p.depth = p.parent === undefined ? null : depthOf(p);
   const rootReadable = rootInfo.status === 200;
   for (const p of list) if (p.url === root) p.reason = 'root';
-  for (const p of list) if (p.url !== root) p.reason = activityPub ? reasonFor(p, q => posts.get(q.parent), rootReadable) : 'unchecked';
+  for (const p of list) if (p.url !== root) p.reason = reasonFor(p, q => posts.get(q.parent), rootReadable);
   const replies = list.filter(p => p.url !== root);
   return {
     input,
     root,
     rootHost: new URL(root).host,
     rootStatus: rootInfo.status,
-    activityPub,
     strategies,
     replies: replies.length,
     posts: order(list, root),

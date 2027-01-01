@@ -11,9 +11,9 @@ export const CATS = [
   { k: 'signed-fetch', label: 'Server requires signed requests', c: 'var(--signed)' },
   { k: 'parent-unreachable', label: 'An ancestor was unreachable', c: 'var(--parent)' },
   { k: 'not-listed', label: 'Not listed by parent\u2019s server', c: 'var(--listed)' },
-  { k: 'gone', label: 'Deleted, error or unknown', c: 'var(--gone)', also: ['error', 'unknown', 'unchecked'] },
+  { k: 'gone', label: 'Deleted, error or unknown', c: 'var(--gone)', also: ['error', 'unknown'] },
 ];
-export const SHORT = { walk: 'Walked', 'signed-fetch': 'Signed fetch only', 'parent-unreachable': 'Ancestor unreachable', 'not-listed': 'Not listed', gone: 'Deleted', error: 'Error or timeout', unknown: 'Position unknown', unchecked: 'Not checked' };
+export const SHORT = { walk: 'Walked', 'signed-fetch': 'Signed fetch only', 'parent-unreachable': 'Ancestor unreachable', 'not-listed': 'Not listed', gone: 'Deleted', error: 'Error or timeout', unknown: 'Position unknown' };
 export const catOf = reason => CATS.find(c => c.k === reason || c.also?.includes(reason)) ?? CATS.at(-1);
 export const COLS = [
   { k: 'inContext', label: 'Home server\u2019s list', strat: 'context' },
@@ -48,7 +48,6 @@ export function summaryText(t) {
   const signed = replies.filter(p => p.reason === 'signed-fetch').length;
   const main = t.rootStatus === 200
     ? `The reply walk reached <b>${walked} of ${replies.length}</b> known replies.${signed ? ` ${signed} sit on servers that require signed requests.` : ''}`
-    : t.activityPub === false ? 'Mastodon API only: these are the replies the root post\u2019s own server lists. Switch to Comunica mode to see which of them each server\u2019s ActivityPub documents reveal.'
     : `The root post answered HTTP ${esc(t.rootStatus)}, so neither the walk nor the home server\u2019s list could start.`;
   return `${main}${t.software ? ` Root server runs ${esc(t.software)}.` : ''}`;
 }

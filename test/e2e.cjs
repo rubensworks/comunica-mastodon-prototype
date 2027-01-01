@@ -1,6 +1,6 @@
-// Browser test of the built app: sign in to a mock Mastodon server, run a live X-ray, fetch hidden posts.
+// Browser test of the built client against three mock servers: profiles, boosts, threads, the X-ray and sign-in.
 // Needs Playwright and a build: npm run build && node test/e2e.cjs
-// Optional: XRAY_REAL=1 also clicks a real example thread. SHOTS=<dir> saves screenshots.
+// Optional: XRAY_REAL=1 also opens a real example thread and profile. SHOTS=<dir> saves screenshots.
 const { spawn } = require('node:child_process');
 const http = require('node:http');
 const fs = require('node:fs');
@@ -24,134 +24,166 @@ const serveDist = () => http.createServer((req, res) => {
     res.end(err ? '' : body);
   });
 }).listen(BARE_PORT);
-const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).screenshot({ path: path.join(process.env.SHOTS, `${name}.png`), ...(locator ? {} : { fullPage: false }) });
+const shot = (page, name) => process.env.SHOTS && page.screenshot({ path: path.join(process.env.SHOTS, `${name}.png`) });
+const text = (page, sel) => page.textContent(sel).then(t => t.replace(/\s+/g, ' ').trim());
+const count = (page, sel) => page.locator(sel).count();
+const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
 
 (async () => {
   const { startMockFediverse } = await import('./mock-fediverse.mjs');
   const { HOSTED_PROXY } = await import('../src/config.js');
   const hostedOrigin = HOSTED_PROXY && new URL(HOSTED_PROXY).origin;
   const mock = await startMockFediverse();
+  const alice = `${mock.A}/users/alice`;
   const proxy = spawn(process.execPath, [path.join(__dirname, '../scripts/proxy.mjs')], { env: { ...process.env, PORT: String(PORT), XRAY_PROXY_ALLOW_LOCAL: '1', XRAY_ALLOWED_ORIGINS: BARE.slice(0, -1) }, stdio: 'ignore' });
   const bareServer = serveDist();
   await new Promise(r => setTimeout(r, 800));
   const browser = await chromium.launch();
   const errors = [];
+  const newPage = async () => {
+    const p = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    p.on('pageerror', e => errors.push(e.message));
+    return p;
+  };
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-    page.on('pageerror', e => errors.push(e.message));
+    const page = await newPage();
 
+    // Landing: example threads and profiles, all shareable links.
     await page.goto(APP);
     await page.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('local proxy'));
-    const examples = await page.$$eval('#examples a.example', els => els.map(e => e.getAttribute('href')));
-    assert.equal(examples.length, 3, 'three example threads');
-    assert.ok(examples.every(h => h.startsWith('?post=https')), 'examples are shareable links');
-    assert.ok(await page.isChecked('#mode-comunica'), 'Comunica mode is the default');
-    assert.equal(await page.$eval('#mode-note', e => e.classList.contains('warn')), false, 'no proxy warning when a proxy is found');
-    await shot(page, 'e2e-home');
-    await page.fill('#post-url', mock.bob);
+    const links = await page.$$eval('a.example', els => els.map(e => e.getAttribute('href')));
+    assert.equal(links.filter(h => h.includes('?post=https')).length, 3, 'three example threads');
+    assert.equal(links.filter(h => h.includes('?profile=https')).length, 3, 'three example profiles');
+    assert.ok(await page.isHidden('#app'), 'the client is closed on the landing page');
+    await shot(page, 'e2e-landing');
+
+    // A profile read with Comunica, with a boost from another server.
+    await page.fill('#open-input', alice);
+    await page.click('#open');
+    await page.waitForSelector('.profile-head .display-name');
+    assert.equal(await text(page, '.display-name'), 'Alice');
+    assert.deepEqual(routeOf(page), { profile: alice }, 'the profile is in the address bar');
+    assert.ok(await page.isHidden('#landing'), 'the client takes over the page');
+    assert.ok(await page.isHidden('.back'), 'no Back button on the first view');
+    assert.match(await text(page, '.source'), /Read with Comunica/);
+    assert.match(await text(page, '.fields'), /Website ?example\.org/);
+    assert.match(await text(page, '.counts'), /2 ?posts ?4 ?following ?12 ?followers/);
+    await page.waitForFunction(() => document.querySelectorAll('.timeline .status').length === 2 && !document.querySelector('.timeline .loading'));
+    const boost = page.locator('.timeline .status', { has: page.locator('.boosted') });
+    assert.match(await boost.locator('.boosted').textContent(), /Alice boosted/);
+    await page.waitForFunction(() => document.querySelector('.timeline .boosted ~ .status-row .name')?.textContent === 'Dan');
+    assert.match(await boost.textContent(), /Dan replies to Bob/, 'the boosted post is read from its own server');
+    const logged = await page.locator('.requests li').count();
+    await page.waitForFunction(n => Number(document.querySelector('.meter [data-m="requests"]').textContent) === n, logged);
+    assert.ok(logged >= 5, `the meter counts requests (${logged})`);
+    assert.ok(await page.isVisible('.activity .queries >> text=Read profile'), 'the activity panel lists the queries');
+    await shot(page, 'e2e-profile');
+
+    // Alice's own post opens its thread; replies stream in.
+    await page.locator('.timeline .status:not(:has(.boosted)) .content').click();
+    await page.waitForSelector('.xray-run', { timeout: 60000 });
+    assert.deepEqual(routeOf(page), { post: mock.root });
+    assert.ok(await page.isVisible('.back'), 'Back shows once there is somewhere to go back to');
+    assert.match(await text(page, '.walk-stats'), /Comunica found 2 replies/);
+    const cards = await page.$$eval('.thread .status', els => els.map(e => e.textContent.replace(/\s+/g, ' ')));
+    assert.equal(cards.length, 3, 'root plus the two walked replies');
+    assert.ok(cards[0].includes('Root post by Alice'), 'the root comes first');
+    assert.ok(cards.some(c => c.includes('Dan replies to Bob') && /after \d+\.\d s/.test(c)), 'each reply shows when it arrived');
+    assert.equal(await count(page, '.thread .status.focus'), 1, 'the opened post is highlighted');
+
+    // The X-ray runs only on demand.
+    await page.click('.xray-run');
+    await page.waitForSelector('.xray-result .strats', { timeout: 60000 });
+    assert.match(await text(page, '.xray-result > p'), /The reply walk reached 2 of 3 known replies/);
+    assert.equal(await count(page, '.thread .status.missing'), 1, 'Carol is listed but greyed out');
+    await shot(page, 'e2e-thread');
+
+    // Click through to an author on another server, then back through history.
+    await page.locator('.thread .status', { hasText: 'Dan replies' }).locator('.name').click();
+    await page.waitForSelector('.profile-head .display-name >> text=Dan');
+    await page.goBack();
+    await page.waitForSelector('.xray-result .strats');
+    assert.deepEqual(routeOf(page), { post: mock.root }, 'the thread comes back from history with its X-ray');
+    await page.click('.back');
+    await page.waitForSelector('.profile-head .display-name >> text=Alice');
+    assert.ok(await page.isHidden('.back'));
+    await page.click('.exit');
+    await page.waitForSelector('#landing:not([hidden])');
+    assert.equal(new URL(page.url()).search, '', 'Exit returns to the landing page');
+    await page.goBack();
+    await page.waitForSelector('.profile-head .display-name >> text=Alice');
+    assert.ok(await page.isHidden('#landing'), 'browser back reopens the client');
+
+    // A server that refuses unsigned requests: the header falls back to its API, the posts stay hidden.
+    await page.goto(`${APP}?profile=${encodeURIComponent(`${mock.C}/users/carol`)}`);
+    await page.waitForSelector('.profile-head .display-name');
+    assert.equal(await text(page, '.display-name'), 'Carol');
+    assert.match(await text(page, '.source'), /HTTP 401.*Mastodon API/);
+    await page.waitForSelector('.timeline-note:not([hidden])');
+    assert.match(await text(page, '.timeline-note'), /sign their requests \(HTTP 401\)/);
+
+    // Leaving a thread mid-walk cancels it; coming back walks it again.
+    await page.goto(`${APP}?post=${encodeURIComponent(mock.bob)}`);
+    await page.waitForSelector('.thread .status');
+    await page.locator('.thread .status.focus .name').click();
+    await page.waitForSelector('.profile-head .display-name >> text=Bob');
+    await page.goBack();
+    await page.waitForSelector('.xray-run', { timeout: 60000 });
+    assert.equal(await count(page, '.thread .status'), 3, 'the thread is complete after coming back');
+    assert.match(await text(page, '.thread .status.focus'), /Bob replies to Alice/, 'the opened reply stays in focus');
+
+    // Sign in, then let the home server fetch the reply that needs signed requests.
+    await page.click('.exit');
+    await page.fill('#open-input', mock.bob);
     await page.fill('#instance', mock.A);
     await page.click('#sign-in');
-    await page.waitForURL(u => u.href.startsWith(APP) && !u.search, { timeout: 15000 });
-    await page.waitForFunction(() => document.getElementById('auth-status').textContent.includes('Signed in'));
-    assert.equal(await page.inputValue('#post-url'), mock.bob, 'post link survives the sign-in round trip');
+    await page.waitForSelector('.xray-run', { timeout: 60000 });
+    assert.deepEqual(routeOf(page), { post: mock.bob }, 'the post opens after the sign-in round trip');
     assert.equal(mock.state.apps, 1, 'app registered once');
-
-    await page.click('#run');
-    await page.waitForSelector('.feed-summary .strats', { timeout: 60000 });
-    assert.equal(new URL(page.url()).searchParams.get('post'), mock.bob, 'the run is reflected in the address bar');
-    const rows = await page.$$eval('.toot', els => els.map(e => e.textContent));
-    assert.equal(rows.length, 4, 'root plus three replies');
-    assert.ok(rows[0].includes('Root post by Alice'), 'the root post comes first');
-    assert.ok(rows.some(r => r.includes('Dan replies to Bob') && r.includes('Walked') && /after \d+\.\d s/.test(r)), 'Dan found by the walk, with its arrival time');
-    assert.ok(rows.some(r => r.includes('carol') && r.includes('Signed fetch only')), 'Carol behind signed fetch');
-    assert.equal(await page.locator('.toot.missing').count(), 1, 'only Carol is greyed out');
-    assert.match(await page.textContent('.feed-stats'), /The walk found 2 replies/);
-    assert.ok(await page.isVisible('.known >> text=Your server'), 'home server view shown on each card');
-    await shot(page, 'e2e-mock-before', page.locator('#live'));
-
+    await page.click('.xray-run');
+    await page.waitForSelector('#via-home', { timeout: 60000 });
+    assert.ok(await page.isVisible('.known >> text=Your server'), 'the home server view shows on each card');
     await page.click('#via-home');
     await page.waitForSelector('.via-tag', { timeout: 15000 });
-    const carol = await page.$eval('.toot:has(.via-tag)', e => e.textContent);
-    assert.ok(carol.includes('(fetched by your server)'), 'Carol\'s text now comes from the home server');
-    await shot(page, 'e2e-mock-after', page.locator('#live'));
-
+    assert.match(await text(page, '.thread li:has(.via-tag) .status'), /fetched by your server/);
+    await page.click('.exit');
     await page.click('#sign-out');
     await page.waitForSelector('#auth-form:not([hidden])');
     assert.equal(mock.state.tokens.size, 0, 'token revoked on sign-out');
 
-    await page.goto(`${APP}?post=${encodeURIComponent(mock.bob)}`);
-    await page.waitForSelector('.feed-summary .strats', { timeout: 60000 });
-    assert.equal(await page.inputValue('#post-url'), mock.bob, 'a shared link runs the X-ray on load');
-
-    await page.fill('#post-url', mock.root);
-    await page.click('#run');
-    await page.waitForSelector('.toot.root');
-    assert.ok(await page.isEnabled('#run'), 'another post can be picked while a run is going');
-    await page.fill('#post-url', mock.bob);
-    await page.click('#run');
-    await page.waitForSelector('.feed-summary .strats', { timeout: 60000 });
-    await page.waitForTimeout(500);
-    assert.equal(new URL(page.url()).searchParams.get('post'), mock.bob, 'the last pick wins');
-    assert.equal(await page.locator('.feed').count(), 1, 'the cancelled run leaves nothing behind');
-    assert.equal(await page.locator('.toot').count(), 4);
-    assert.match(await page.textContent('.feed-stats'), /The walk found 2 replies/);
-
-    const bare = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-    bare.on('pageerror', e => errors.push(e.message));
+    // Without a proxy the client says so instead of failing.
+    const bare = await newPage();
     if (hostedOrigin) await bare.route(`${hostedOrigin}/**`, route => route.abort());
-    await bare.goto(BARE);
-    await bare.waitForSelector('#mode-note.warn');
-    assert.ok(await bare.isChecked('#mode-comunica'), 'Comunica stays the default without a proxy');
+    await bare.goto(`${BARE}?post=${encodeURIComponent(mock.root)}`);
+    await bare.waitForSelector('#app .notice >> text=needs a proxy');
     assert.ok(!(await bare.textContent('#proxy-status')).includes(BARE), 'the implicit localhost probe is not reported');
-    await shot(bare, 'e2e-no-proxy-home');
-    await bare.fill('#post-url', mock.root);
-    await bare.click('#run');
-    await bare.waitForSelector('.need-proxy');
-    await shot(bare, 'e2e-need-proxy', bare.locator('#live'));
-    await bare.click('.need-proxy a[href="#proxy-setting"]');
-    await bare.waitForTimeout(800);
-    assert.ok(Math.abs(await bare.$eval('#proxy-setting', e => e.getBoundingClientRect().top)) < 60, 'an in-page link does not re-run the X-ray');
-    await bare.click('#use-api');
-    await bare.waitForSelector('.feed-summary .strats', { timeout: 30000 });
-    assert.equal(new URL(bare.url()).searchParams.get('mode'), 'api', 'the mode is part of the shared link');
-    assert.ok(await bare.isChecked('#mode-api'), 'the switch shows the mode that ran');
-    const apiRows = await bare.$$eval('.toot', els => els.map(e => e.textContent));
-    assert.equal(apiRows.length, 3, 'root plus the two replies the origin API lists');
-    assert.ok(apiRows[0].includes('Root post by Alice'), 'the root post text comes from the API');
-    assert.equal(await bare.locator('.strat.off', { hasText: 'Not run' }).count(), 2, 'both Comunica views are marked as not run');
-    await shot(bare, 'e2e-api-mode', bare.locator('#live'));
-    await bare.goBack();
-    await bare.waitForSelector('.need-proxy');
-    assert.ok(await bare.isChecked('#mode-comunica'), 'going back restores Comunica mode');
+    await shot(bare, 'e2e-no-proxy');
+    await bare.click('.exit');
     await bare.fill('#proxy-url', `${APP}proxy?url=`);
     await bare.click('#proxy-save');
-    await bare.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('Comunica mode uses'));
-    assert.equal(await bare.$eval('#mode-note', e => e.classList.contains('warn')), false, 'a saved proxy clears the warning');
-    await bare.click('#run');
-    await bare.waitForSelector('.feed-summary .strats', { timeout: 60000 });
-    assert.ok((await bare.textContent('#live-result')).includes('The reply walk reached'), 'Comunica mode runs through a saved proxy');
+    await bare.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('The client uses'));
+    await bare.goto(`${BARE}?post=${encodeURIComponent(mock.root)}`);
+    await bare.waitForSelector('.xray-run', { timeout: 60000 });
+    assert.equal(await count(bare, '.thread .status'), 3, 'a saved proxy is used');
 
     if (hostedOrigin) {
-      const hosted = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-      hosted.on('pageerror', e => errors.push(e.message));
+      const hosted = await newPage();
       // Stand-in for the hosted Worker: the local proxy runs the same handler.
       await hosted.route(`${hostedOrigin}/**`, async route => {
         const url = route.request().url();
-        // A slow health check, so the run below starts before the proxy is known.
+        // A slow health check, so the client opens before the proxy is known.
         if (url.endsWith('/proxy/health')) await new Promise(r => setTimeout(r, 1500));
         const response = await route.fetch({ url: url.replace(hostedOrigin, APP.slice(0, -1)) });
         await route.fulfill({ response });
       });
       await hosted.goto(BARE);
-      await hosted.fill('#post-url', mock.bob);
-      await hosted.click('#run');
-      await hosted.waitForSelector('.feed-summary .strats', { timeout: 60000 });
+      await hosted.fill('#open-input', alice);
+      await hosted.click('#open');
+      await hosted.waitForSelector('.profile-head .display-name', { timeout: 30000 });
       assert.ok((await hosted.textContent('#proxy-status')).includes('hosted proxy'), 'the hosted proxy is used by default');
-      assert.ok((await hosted.textContent('#live-result')).includes('The reply walk reached'), 'a run started before the proxy check waits for it');
     }
 
-    const findings = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-    findings.on('pageerror', e => errors.push(e.message));
+    const findings = await newPage();
     await findings.goto(`${APP}findings.html`);
     await findings.waitForSelector('#bars .bar');
     await findings.locator('#bars .bar').nth(1).click();
@@ -162,11 +194,13 @@ const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).scr
       await page.goto(APP);
       await page.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('local proxy'));
       await page.locator('#examples a.example').nth(1).click();
-      await page.waitForSelector('#live-progress .host', { timeout: 30000 });
-      await page.waitForSelector('.toot:not(.root)', { timeout: 30000 });
-      assert.ok(await page.isVisible('.live-badge'), 'replies show while the walk is still running');
-      await page.waitForSelector('.feed-summary .strats', { timeout: 180000 });
-      await shot(page, 'e2e-real-result', page.locator('#live'));
+      await page.waitForSelector('.thread-view.live .thread .status:not(.focus)', { timeout: 30000 });
+      await shot(page, 'e2e-real-streaming');
+      await page.waitForSelector('.xray-run', { timeout: 180000 });
+      await page.click('.exit');
+      await page.locator('#profiles a.example').nth(1).click();
+      await page.waitForSelector('.timeline .boosted', { timeout: 60000 });
+      await shot(page, 'e2e-real-profile');
     }
     assert.deepEqual(errors, [], 'no page errors');
     console.log('e2e ok');

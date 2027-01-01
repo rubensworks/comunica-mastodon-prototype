@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Thread X-ray</title>
-<meta name="description" content="Paste a Mastodon post and see which fediverse servers know which replies in its thread. Comunica reads each server's ActivityPub documents from your browser.">
+<meta name="description" content="A read-only fediverse client that runs on Comunica: it reads each server's ActivityPub documents from your browser and follows links across servers.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="./src/style.css">
 </head>
 <body>
+<div id="landing">
 <header class="band top">
   <div class="wrap">
     <nav class="nav">
@@ -19,27 +20,26 @@
       <a href="#how">How it works</a>
       <a href="https://github.com/rubensworks/comunica-mastodon-prototype">Source</a>
     </nav>
-    <h1>Which servers know which replies?</h1>
-    <p class="lede">A Mastodon thread is spread over many servers, and none of them sees all of it. Paste a public post: <a href="https://comunica.dev/">Comunica</a> reads each server&rsquo;s ActivityPub documents from your browser and shows who knows which reply.</p>
-    <form id="live-form" class="live-form">
-      <label for="post-url">Post link</label>
+    <h1>A fediverse client with no server of its own</h1>
+    <p class="lede">Open a thread or a profile. <a href="https://comunica.dev/">Comunica</a> reads each server&rsquo;s public ActivityPub documents from your browser, follows the links from server to server, and shows every reply the moment it arrives.</p>
+    <form id="open-form" class="live-form">
+      <label for="open-input">Post, profile or @user@server</label>
       <div class="row">
-        <input id="post-url" type="url" required placeholder="https://mastodon.social/@user/1234567890" autocomplete="off">
-        <button id="run" type="submit">Run X-ray</button>
+        <input id="open-input" required placeholder="https://mastodon.social/@user/1234567890" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button id="open" type="submit">Open</button>
       </div>
-      <fieldset class="mode">
-        <legend>How to read the thread</legend>
-        <div class="seg">
-          <input type="radio" name="mode" id="mode-comunica" value="comunica" checked>
-          <label for="mode-comunica"><b>Comunica</b><span>Follow ActivityPub links across servers</span></label>
-          <input type="radio" name="mode" id="mode-api" value="api">
-          <label for="mode-api"><b>Mastodon API only</b><span>Ask the post&rsquo;s own server</span></label>
-        </div>
-        <p id="mode-note" class="mode-note" aria-live="polite"></p>
-      </fieldset>
+      <p id="open-note" class="open-note" aria-live="polite"></p>
     </form>
-    <p class="examples-title">Or try an example</p>
-    <div class="examples" id="examples"></div>
+    <div class="pick">
+      <div>
+        <p class="examples-title">Open a thread</p>
+        <div class="examples" id="examples"></div>
+      </div>
+      <div>
+        <p class="examples-title">Or browse a profile</p>
+        <div class="examples" id="profiles"></div>
+      </div>
+    </div>
   </div>
 </header>
 
@@ -60,7 +60,7 @@
           <button id="sign-out" type="button" class="ghost" hidden>Sign out</button>
         </div>
         <div class="setting" id="proxy-setting">
-          <h2>Proxy for Comunica mode</h2>
+          <h2>Proxy</h2>
           <p id="proxy-status" class="muted"></p>
           <label for="proxy-url">Proxy URL</label>
           <div class="row">
@@ -69,8 +69,6 @@
           </div>
         </div>
       </div>
-      <div id="live-progress" class="progress" hidden></div>
-      <div id="live-result"></div>
     </div>
   </section>
 
@@ -79,6 +77,13 @@
       <h2>How it works</h2>
       <div class="how">
         <div>
+          <h3>The client</h3>
+          <ul>
+            <li><b>Profiles</b>: one Comunica query over the actor document, and one per collection for the counts. mastodon.social and some other servers refuse unsigned requests for actor documents; then the header comes from the server&rsquo;s Mastodon API, and the client says so.</li>
+            <li><b>Posts</b>: the outbox, page by page. Boosts only link to the boosted post, so the client reads each one from the server it lives on.</li>
+            <li><b>Threads</b>: Comunica link traversal follows the reply collections from server to server, and each reply appears as soon as its document arrives.</li>
+            <li><b>Under the hood</b>: the meter at the top counts every request, and its panel lists them with the queries that made them. Documents are cached for ten minutes, so going back costs nothing.</li>
+          </ul>
           <h3>Four views of one thread</h3>
           <ul>
             <li><b>Home server's list</b>: the root post's <code>context</code> collection (<a href="https://w3id.org/fep/7888">FEP-7888</a>, <a href="https://w3id.org/fep/f228">FEP-f228</a>). One request, read with Comunica.</li>
@@ -89,7 +94,7 @@
           <h3>Why posts go missing</h3>
           <ul id="reason-list"></ul>
           <h3>Privacy</h3>
-          <p>The X-ray runs in your browser and stores nothing. In Comunica mode, the proxy sees which public documents are fetched, but no cookies or tokens; the hosted proxy keeps no logs of its own. A sign-in token stays in this browser and is only sent to your own server.</p>
+          <p>The client runs in your browser and stores nothing. The proxy sees which public documents are fetched, but no cookies or tokens; the hosted proxy keeps no logs of its own. Images load straight from the servers that host them. A sign-in token stays in this browser and is only sent to your own server.</p>
           <h3>Findings</h3>
           <p>What does an anonymous client reach in a typical thread? See the <a href="./findings.html">recorded findings</a> for trending threads on eight large servers.</p>
         </div>
@@ -108,6 +113,8 @@
   </div>
 </footer>
 
+</div>
+<div id="app" class="app" hidden></div>
 <script type="module" src="./src/app.js"></script>
 </body>
 </html>

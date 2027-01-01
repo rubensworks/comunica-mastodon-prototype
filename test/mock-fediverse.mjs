@@ -1,4 +1,4 @@
-// Three tiny fake servers holding one thread, plus Mastodon-style REST and OAuth on the home server.
+// Three tiny fake servers holding one thread and its authors, plus Mastodon-style REST and OAuth on the home server.
 // A: home of the thread (context collection, REST API, OAuth). B: open server. C: requires signed requests.
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
@@ -32,6 +32,17 @@ export async function startMockFediverse() {
     [`${dan}/replies`]: { '@context': AS, ...note(dan, null, '').replies },
     [`${dan}/replies?page=2`]: page(dan, []),
     [ctx]: { '@context': AS, id: ctx, type: 'Collection', attributedTo: `${A}/users/alice`, first: { type: 'CollectionPage', partOf: ctx, items: [root, bob, carol] } },
+    ...actor(A, 'alice', 'Alice', [{ type: 'PropertyValue', name: 'Website', value: '<a href="https://example.org">example.org</a>' }]),
+    ...actor(B, 'bob', 'Bob'),
+    ...actor(B, 'dan', 'Dan'),
+    [`${A}/users/alice/outbox`]: { '@context': AS, id: `${A}/users/alice/outbox`, type: 'OrderedCollection', totalItems: 2, first: `${A}/users/alice/outbox?page=true` },
+    [`${A}/users/alice/outbox?page=true`]: {
+      '@context': AS, id: `${A}/users/alice/outbox?page=true`, type: 'OrderedCollectionPage', partOf: `${A}/users/alice/outbox`,
+      orderedItems: [
+        { id: `${A}/users/alice/statuses/5/activity`, type: 'Announce', actor: `${A}/users/alice`, published: '2026-12-01T11:00:00Z', object: dan },
+        { id: `${root}/activity`, type: 'Create', actor: `${A}/users/alice`, published: at(root), object: note(root, null, 'Root post by Alice') },
+      ],
+    },
   };
   const status = (id, uri, parentId, text, acct) => ({ id, uri, in_reply_to_id: parentId, content: `<p>${text}</p>`, created_at: at(uri), account: { acct } });
   const state = { codes: new Map(), tokens: new Set(), apps: 0 };
@@ -48,6 +59,9 @@ export async function startMockFediverse() {
     const authed = state.tokens.has((req.headers.authorization ?? '').replace('Bearer ', ''));
 
     if (which === 'C') {
+      if (pathname === '/api/v1/accounts/lookup' && searchParams.get('acct') === 'carol') {
+        return json(res, 200, { uri: `${C}/users/carol`, username: 'carol', display_name: 'Carol', note: '<p>Only signed requests here.</p>', url: `${C}/@carol`, created_at: '2025-01-01T00:00:00Z', fields: [], statuses_count: 7, followers_count: 3, following_count: 1 });
+      }
       if (pathname === '/api/v1/statuses/3/context') return json(res, 200, { ancestors: [status('1', root, null, 'Root post by Alice', 'alice')], descendants: [] });
       return json(res, 401, { error: 'Request not signed' });
     }
@@ -101,6 +115,22 @@ export async function startMockFediverse() {
 }
 
 const hostOf = url => new URL(url).host;
+const SCHEMA = { schema: 'http://schema.org#', PropertyValue: 'schema:PropertyValue', value: 'schema:value' };
+// An actor with counted outbox, followers and following collections, like Mastodon serves them.
+function actor(origin, user, name, attachment = []) {
+  const id = `${origin}/users/${user}`;
+  const count = (kind, totalItems) => ({ [`${id}/${kind}`]: { '@context': AS, id: `${id}/${kind}`, type: 'OrderedCollection', totalItems } });
+  return {
+    [id]: {
+      '@context': [AS, SCHEMA], id, type: 'Person', preferredUsername: user, name, summary: `<p>${name} lives on ${hostOf(origin)}.</p>`,
+      url: `${origin}/@${user}`, published: '2024-05-01T00:00:00Z', attachment,
+      outbox: `${id}/outbox`, followers: `${id}/followers`, following: `${id}/following`,
+    },
+    ...count('followers', 12),
+    ...count('following', 4),
+    ...(user === 'alice' ? {} : count('outbox', 1)),
+  };
+}
 const listen = () => new Promise(resolve => { const s = createServer(); s.listen(0, '127.0.0.1', () => resolve(s)); });
 const end = (res, code) => { res.statusCode = code; res.end(); };
 function json(res, code, data, type = 'application/json') {

@@ -1,0 +1,161 @@
+// Post cards and profile bits, drawn from what Comunica read. All remote HTML goes through clean().
+import { esc } from '../ui.js';
+
+const svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
+export const ICONS = {
+  reply: svg('M10 9V5l-7 7 7 7v-4.1c5 0 8.5 1.6 11 5.1-1-5-4-10-11-11z'),
+  boost: svg('M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z'),
+  fav: svg('M12 17.3l6.2 3.7-1.6-7 5.4-4.7-7.2-.6L12 2 9.2 8.7 2 9.3l5.4 4.7-1.6 7z'),
+  back: svg('M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20v-2z'),
+  exit: svg('M10 17l1.4-1.4L8.8 13H20v-2H8.8l2.6-2.6L10 7l-5 5 5 5zM4 5h6V3H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6v-2H4V5z'),
+  external: svg('M14 3v2h3.6l-9.8 9.8 1.4 1.4L19 6.4V10h2V3h-7zM19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7h-2v7z'),
+  lock: svg('M12 2a5 5 0 0 0-5 5v3H5v12h14V10h-2V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 0 1 6 0v3H9z'),
+};
+
+export const route = (kind, url) => `${location.pathname}?${new URLSearchParams({ [kind]: url })}`;
+export const navLink = (kind, url, inner, cls = '') => `<a href="${esc(route(kind, url))}" data-nav${cls ? ` class="${cls}"` : ''}>${inner}</a>`;
+
+const hue = s => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 360;
+
+export function relTime(iso) {
+  const t = Date.parse(iso);
+  if (!t) return '';
+  const s = (Date.now() - t) / 1000;
+  if (s < 60) return 'now';
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)}d`;
+  return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(s > 300 * 86400 ? { year: 'numeric' } : {}) });
+}
+export const fullTime = iso => (Date.parse(iso) ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
+const count = n => (n == null ? '' : n >= 10000 ? `${Math.round(n / 1000)}K` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n));
+export const bigCount = n => (n == null ? '?' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1000)}K` : n.toLocaleString());
+
+// @user@host for an actor, from what we know about it or else from its URL.
+export function handle(actor, info) {
+  try {
+    const u = new URL(actor);
+    const user = info?.username ?? decodeURIComponent(u.pathname.match(/\/(?:users\/|@)([^/]+)\/?$/)?.[1] ?? u.pathname.split('/').filter(Boolean).pop() ?? '');
+    return `@${user}@${u.host}`;
+  } catch {
+    return '';
+  }
+}
+
+export function avatar(actor, info, cls = 'avatar') {
+  const h = handle(actor, info);
+  const initials = esc((info?.username ?? h.slice(1)).slice(0, 2).toUpperCase());
+  const img = info?.icon ? `<img src="${esc(info.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
+  return `<span class="${cls}" style="--h:${hue(h)}" aria-hidden="true">${initials}${img}</span>`;
+}
+
+const ALLOWED = new Set(['P', 'BR', 'A', 'SPAN', 'STRONG', 'EM', 'B', 'I', 'U', 'S', 'DEL', 'CODE', 'PRE', 'BLOCKQUOTE', 'UL', 'OL', 'LI']);
+
+// Keeps text and a few harmless tags; mentions open the profile in this client, other links open elsewhere.
+export function clean(html) {
+  if (!html) return '';
+  const out = [];
+  const walk = node => {
+    for (const child of node.childNodes) {
+      if (child.nodeType === 3) {
+        out.push(esc(child.textContent));
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      const tag = child.tagName;
+      if (!ALLOWED.has(tag)) {
+        walk(child);
+      } else if (tag === 'BR') {
+        out.push('<br>');
+      } else if (tag === 'SPAN') {
+        if (child.classList.contains('invisible')) continue;
+        walk(child);
+        if (child.classList.contains('ellipsis')) out.push('\u2026');
+      } else if (tag === 'A') {
+        const href = child.getAttribute('href') ?? '';
+        const cls = child.classList;
+        if (!/^https?:\/\//i.test(href)) walk(child);
+        else {
+          out.push(cls.contains('mention') && !cls.contains('hashtag')
+            ? `<a href="${esc(route('profile', href))}" data-nav class="mention">`
+            : `<a href="${esc(href)}" target="_blank" rel="noopener nofollow ugc"${cls.contains('hashtag') ? ' class="hashtag"' : ''}>`);
+          walk(child);
+          out.push('</a>');
+        }
+      } else {
+        const t = tag.toLowerCase();
+        out.push(`<${t}>`);
+        walk(child);
+        out.push(`</${t}>`);
+      }
+    }
+  };
+  walk(new DOMParser().parseFromString(html, 'text/html').body);
+  return out.join('');
+}
+
+function media(list, sensitive) {
+  if (!list?.length) return '';
+  const item = m => {
+    const src = esc(m.src);
+    const alt = esc(m.alt);
+    if (m.type.startsWith('video/')) return `<video src="${src}" controls preload="none" playsinline aria-label="${alt}"></video>`;
+    if (m.type.startsWith('audio/')) return `<audio src="${src}" controls preload="none" aria-label="${alt}"></audio>`;
+    return `<a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="${alt}" loading="lazy" referrerpolicy="no-referrer"></a>`;
+  };
+  const grid = `<div class="media n${Math.min(list.length, 4)}">${list.slice(0, 4).map(item).join('')}</div>`;
+  return sensitive ? `<div class="hider"><button type="button" class="reveal">Sensitive media: show</button>${grid}</div>` : grid;
+}
+
+// One post. `n` is what Comunica read about it; `info` is its author's profile, when known.
+export function statusCard(n, { info, focus = false, boostedBy, missing, extra = '', replies, replyTo = false } = {}) {
+  const who = handle(n.author ?? n.url, info);
+  const name = info?.name || who.split('@')[1] || '';
+  const text = clean(n.content);
+  const body = n.cw
+    ? `<div class="cw"><p>${esc(n.cw)}</p><button type="button" class="reveal">Show more</button><div class="cw-body">${text}${media(n.media)}</div></div>`
+    : `${text ? `<div class="content">${text}</div>` : ''}${media(n.media, n.sensitive)}`;
+  const link = n.link ?? n.url;
+  const host = (() => { try { return new URL(link).host; } catch { return ''; } })();
+  const stats = `<footer class="actions">
+    <span title="Replies">${ICONS.reply}${replies ? `<b>${count(replies)}</b>` : ''}</span>
+    <span title="Boosts">${ICONS.boost}<b>${count(n.shares)}</b></span>
+    <span title="Favourites">${ICONS.fav}<b>${count(n.likes)}</b></span>
+    <a class="origin" href="${esc(link)}" target="_blank" rel="noopener">${ICONS.external}<span>${esc(host)}</span></a>
+  </footer>`;
+  const time = focus
+    ? `<p class="when"><time datetime="${esc(n.published)}">${esc(fullTime(n.published))}</time></p>`
+    : '';
+  return `<article class="status${focus ? ' focus' : ''}${missing ? ' missing' : ''}" data-url="${esc(n.url)}">
+    ${boostedBy ? `<p class="boosted">${ICONS.boost}${navLink('profile', boostedBy.actor, esc(boostedBy.name || handle(boostedBy.actor, boostedBy)))} boosted</p>` : ''}
+    <div class="status-row">
+      ${n.author ? navLink('profile', n.author, avatar(n.author, info), 'avatar-link') : avatar(n.url, info)}
+      <div class="status-main">
+        <header>
+          ${n.author ? navLink('profile', n.author, esc(name), 'name') : `<span class="name">${esc(name)}</span>`}
+          <span class="acct">${esc(who)}</span>
+          ${!focus && n.published ? navLink('post', n.url, `<time datetime="${esc(n.published)}" title="${esc(fullTime(n.published))}">${esc(relTime(n.published))}</time>`, 'time') : ''}
+        </header>
+        ${replyTo && n.parent ? `<p class="replying">${ICONS.reply}${navLink('post', n.parent, 'Replying to a post')}</p>` : ''}
+        ${body || (missing ? '' : '<div class="content muted">\u2026</div>')}
+        ${time}
+        ${extra}
+        ${missing ? '' : stats}
+      </div>
+    </div>
+  </article>`;
+}
+
+// A boosted or linked post that could not be read, with the reason.
+export function unreadableCard(url, status, boostedBy) {
+  const host = (() => { try { return new URL(url).host; } catch { return url; } })();
+  const why = status === 401 || status === 403
+    ? `${esc(host)} only shows this post to servers that sign their requests.`
+    : status === 404 || status === 410 ? 'This post was deleted.' : status ? `${esc(host)} answered HTTP ${esc(status)}.` : `${esc(host)} did not answer.`;
+  return `<article class="status unreadable" data-url="${esc(url)}">
+    ${boostedBy ? `<p class="boosted">${ICONS.boost}${navLink('profile', boostedBy.actor, esc(boostedBy.name || handle(boostedBy.actor, boostedBy)))} boosted</p>` : ''}
+    <div class="status-row"><span class="avatar lock">${ICONS.lock}</span><div class="status-main"><p class="muted">${why}</p><a href="${esc(url)}" target="_blank" rel="noopener">Open on ${esc(host)}</a></div></div>
+  </article>`;
+}
+
+export const loadingCard = label => `<article class="status loading"><div class="status-row"><span class="avatar skeleton"></span><div class="status-main"><p class="muted">${esc(label)}</p></div></div></article>`;

@@ -1,0 +1,226 @@
+// Everything the client shows is read here: Comunica queries over ActivityPub documents, through one cached fetcher.
+import { QueryEngine } from '@comunica/query-sparql';
+import { createFetcher } from '../core/fetcher.js';
+import { walkThread } from '../core/xray.js';
+
+const PREFIX = `PREFIX as: <https://www.w3.org/ns/activitystreams#>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX schema: <http://schema.org#>
+`;
+
+export const Q = {
+  actor: `${PREFIX}SELECT * WHERE {
+  ?actor as:preferredUsername ?username .
+  OPTIONAL { ?actor as:name ?name }
+  OPTIONAL { ?actor as:summary ?summary FILTER(lang(?summary) = "") }
+  OPTIONAL { ?actor as:icon ?i . ?i as:url ?icon }
+  OPTIONAL { ?actor as:image ?h . ?h as:url ?header }
+  OPTIONAL { ?actor as:outbox ?outbox }
+  OPTIONAL { ?actor as:followers ?followers }
+  OPTIONAL { ?actor as:following ?following }
+  OPTIONAL { ?actor as:url ?url }
+  OPTIONAL { ?actor as:published ?published }
+}`,
+  fields: `${PREFIX}SELECT ?name ?value WHERE {
+  ?actor as:preferredUsername ?username ; as:attachment ?field .
+  ?field a schema:PropertyValue ; as:name ?name ; schema:value ?value .
+}`,
+  collection: doc => `${PREFIX}SELECT ?first ?total WHERE {
+  OPTIONAL { <${doc}> as:first ?first }
+  OPTIONAL { <${doc}> as:totalItems ?total }
+}`,
+  total: doc => `${PREFIX}SELECT ?total WHERE { <${doc}> as:totalItems ?total }`,
+  page: doc => `${PREFIX}SELECT ?activity ?type ?object ?published ?next WHERE {
+  {
+    { <${doc}> as:items/rdf:rest*/rdf:first ?activity } UNION { <${doc}> as:items ?activity FILTER(isIRI(?activity)) }
+    ?activity a ?type ; as:object ?object .
+    OPTIONAL { ?activity as:published ?published }
+  } UNION { <${doc}> as:next ?next }
+}`,
+  // Every post in a document, with its attachments; the two halves avoid multiplying rows.
+  notes: doc => `${PREFIX}SELECT * WHERE {
+  {
+    ?note as:attributedTo ?author ; as:published ?published .
+    FILTER(isIRI(?note) && isIRI(?author))
+    OPTIONAL { ?note as:content ?content FILTER(lang(?content) = "") }
+    OPTIONAL { ?note as:summary ?cw FILTER(lang(?cw) = "") }
+    OPTIONAL { ?note as:sensitive ?sensitive }
+    OPTIONAL { ?note as:inReplyTo ?parent }
+    OPTIONAL { ?note as:url ?url FILTER(isIRI(?url)) }
+    OPTIONAL { ?note as:likes ?l . ?l as:totalItems ?likes }
+    OPTIONAL { ?note as:shares ?s . ?s as:totalItems ?shares }
+  } UNION {
+    ?note as:attachment ?media . ?media as:url ?src .
+    OPTIONAL { ?media as:mediaType ?mediaType }
+    OPTIONAL { ?media as:name ?alt }
+  }
+}`,
+};
+
+const toRow = b => Object.fromEntries([...b].map(([k, v]) => [k.value, v.value]));
+const isIri = v => /^https?:\/\//.test(v ?? '');
+const num = v => (v == null || v === '' ? null : Number(v));
+const WEBFINGER_TYPES = ['application/activity+json', 'application/ld+json; profile="https://www.w3.org/ns/activitystreams"'];
+
+// user@host from an acct, a profile page link or a Mastodon-style actor URL.
+export function acctOf(input) {
+  const acct = input.match(/^@?([^@/\s]+)@([^@/\s]+)$/);
+  if (acct) return { user: acct[1], host: acct[2] };
+  try {
+    const u = new URL(input);
+    const m = u.pathname.match(/^\/@([^/]+)\/?$/) ?? u.pathname.match(/^\/users\/([^/]+)\/?$/);
+    return m ? { user: decodeURIComponent(m[1]), host: u.host } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function createClient({ proxy, onRequest = () => {}, onQuery = () => () => {} }) {
+  const fetcher = createFetcher({ proxy, cache: true, onRequest, perHost: 2, maxActive: 8 });
+  const engine = new QueryEngine();
+  const authors = new Map();
+
+  const statusOf = url => {
+    for (let i = fetcher.log.length - 1; i >= 0; i--) if (fetcher.log[i].url === url) return fetcher.log[i].status;
+    return null;
+  };
+
+  async function select(label, sparql, source, { tag, signal, priority } = {}) {
+    const done = onQuery(label, sparql);
+    let rows = [];
+    try {
+      const tagged = fetcher.forTag(tag, { signal, priority });
+      // Comunica keeps documents between queries; one that failed to load must not be kept.
+      const fetch = (input, init) => tagged(input, init).catch(error => {
+        engine.invalidateHttpCache(typeof input === 'string' ? input : input.url);
+        throw error;
+      });
+      const stream = await engine.queryBindings(sparql, { sources: [source], fetch, lenient: true });
+      rows = (await stream.toArray()).map(toRow);
+      return rows;
+    } finally {
+      done(rows.length);
+    }
+  }
+
+  async function api(url, { tag = 'api', signal, accept = 'application/json' } = {}) {
+    const res = await fetcher.forTag(tag, { direct: true, signal })(url, { headers: { accept } });
+    return res.ok ? res.json() : null;
+  }
+
+  function fromRows(rows) {
+    const pick = k => rows.find(r => r[k] != null)?.[k];
+    const name = rows.map(r => r.name).find(Boolean);
+    return {
+      actor: pick('actor'), username: pick('username'), name, summary: pick('summary'), icon: pick('icon'), header: pick('header'),
+      outbox: pick('outbox'), followers: pick('followers'), following: pick('following'), url: pick('url'), published: pick('published'),
+    };
+  }
+
+  // A profile read with Comunica; when the server refuses unsigned requests, the header comes from its Mastodon API.
+  async function profile(input, { signal } = {}) {
+    let url = input;
+    const acct = acctOf(input);
+    if (!isIri(input)) {
+      if (!acct) throw new Error('Not a profile link or @user@server handle');
+      const jrd = await api(`https://${acct.host}/.well-known/webfinger?resource=${encodeURIComponent(`acct:${acct.user}@${acct.host}`)}`, { tag: 'webfinger', signal, accept: 'application/jrd+json' });
+      url = jrd?.links?.find(l => l.rel === 'self' && WEBFINGER_TYPES.includes(l.type))?.href;
+      if (!url) throw new Error(`${acct.host} does not know @${acct.user}`);
+    }
+    const rows = await select('Read profile', Q.actor, url, { tag: 'profile', signal });
+    if (rows.length) {
+      const p = { ...fromRows(rows), source: 'comunica' };
+      p.host = new URL(p.actor).host;
+      const [fields, posts, followers, following] = await Promise.all([
+        select('Read profile fields', Q.fields, url, { tag: 'profile', signal }),
+        p.outbox && select('Count posts', Q.total(p.outbox), p.outbox, { tag: 'counts', signal }),
+        p.followers && select('Count followers', Q.total(p.followers), p.followers, { tag: 'counts', signal }),
+        p.following && select('Count follows', Q.total(p.following), p.following, { tag: 'counts', signal }),
+      ]);
+      p.fields = fields.map(f => ({ name: f.name, value: f.value }));
+      p.counts = { posts: num(posts?.[0]?.total), followers: num(followers?.[0]?.total), following: num(following?.[0]?.total) };
+      return p;
+    }
+    const status = statusOf(url);
+    const who = acct ?? acctOf(url);
+    const account = who && await api(`${new URL(url).origin}/api/v1/accounts/lookup?acct=${encodeURIComponent(who.user)}`, { tag: 'api-fallback', signal }).catch(() => null);
+    if (!account) throw new Error(status && status !== 200 ? `${new URL(url).host} answered HTTP ${status} for this profile` : 'Could not read this profile');
+    return {
+      actor: account.uri ?? url, username: account.username, name: account.display_name, summary: account.note, icon: account.avatar, header: account.header,
+      // Mastodon's outbox address; the actor document that names it is the part the server refused.
+      outbox: `${account.uri ?? url}/outbox`, url: account.url, published: account.created_at, host: new URL(url).host,
+      fields: (account.fields ?? []).map(f => ({ name: f.name, value: f.value })),
+      counts: { posts: account.statuses_count, followers: account.followers_count, following: account.following_count },
+      source: 'api', refused: status,
+    };
+  }
+
+  // Posts in one document: an outbox page, a single post, or a post with its replies.
+  async function notesIn(doc, { tag = 'post', signal, priority, label = 'Read post' } = {}) {
+    const rows = await select(label, Q.notes(doc), doc, { tag, signal, priority });
+    const notes = new Map();
+    for (const r of rows) {
+      const n = notes.get(r.note) ?? notes.set(r.note, { url: r.note, media: [] }).get(r.note);
+      if (r.src) {
+        if (!n.media.some(m => m.src === r.src)) n.media.push({ src: r.src, type: r.mediaType ?? '', alt: r.alt ?? '' });
+        continue;
+      }
+      n.author ??= r.author;
+      n.published ??= r.published;
+      n.content ??= r.content;
+      n.cw ??= r.cw || undefined;
+      n.sensitive ??= r.sensitive === 'true';
+      n.parent ??= r.parent;
+      n.link ??= r.url;
+      n.likes ??= num(r.likes);
+      n.shares ??= num(r.shares);
+    }
+    for (const [k, n] of notes) if (!n.author) notes.delete(k);
+    return notes;
+  }
+
+  async function note(url, options = {}) {
+    const notes = await notesIn(url, options);
+    const n = notes.get(url) ?? [...notes.values()].find(x => x.link === url) ?? (notes.size === 1 ? [...notes.values()][0] : null);
+    return n ? { ...n, status: 200 } : { url, status: statusOf(url) };
+  }
+
+  // Display name and avatar for a post's author, fetched only when nothing more urgent is waiting.
+  function author(url) {
+    if (!authors.has(url)) {
+      authors.set(url, select('Read author', Q.actor, url, { tag: 'author', priority: 'low' })
+        .then(rows => (rows.length ? fromRows(rows) : null), () => null));
+    }
+    return authors.get(url);
+  }
+
+  async function outbox(url, { signal } = {}) {
+    const [c = {}] = await select('Read outbox', Q.collection(url), url, { tag: 'outbox', signal });
+    if (statusOf(url) !== 200) return { status: statusOf(url) };
+    return { status: 200, first: isIri(c.first) ? c.first : url, total: num(c.total) };
+  }
+
+  // One outbox page: its activities, the posts embedded in it, and the link to the next page.
+  async function page(url, { signal } = {}) {
+    const [rows, notes] = await Promise.all([
+      select('Read outbox page', Q.page(url), url, { tag: 'outbox', signal }),
+      notesIn(url, { tag: 'outbox', signal, label: 'Read posts in page' }),
+    ]);
+    const activities = new Map();
+    let next = null;
+    for (const r of rows) {
+      if (r.next) next = r.next;
+      if (!r.activity || !isIri(r.object)) continue;
+      const a = activities.get(r.activity) ?? activities.set(r.activity, { id: r.activity, object: r.object, published: r.published }).get(r.activity);
+      if (r.type?.endsWith('#Announce')) a.boost = true;
+      if (r.type?.endsWith('#Create')) a.create = true;
+    }
+    const items = [...activities.values()].filter(a => a.boost || a.create)
+      .sort((a, b) => String(b.published ?? '').localeCompare(String(a.published ?? '')));
+    return { status: statusOf(url), items, notes, next: next && next !== url ? next : null };
+  }
+
+  const thread = (url, opts) => walkThread(url, { ...opts, fetcher, onQuery });
+
+  return { fetcher, statusOf, profile, note, notesIn, author, outbox, page, thread, api };
+}
