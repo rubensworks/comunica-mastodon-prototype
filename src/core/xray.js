@@ -64,8 +64,13 @@ export async function xray(input, opts = {}) {
   const {
     proxy = '', fetch, perHost, maxActive, timeoutMs, userAgent,
     home = null, onRequest = () => {}, onPhase = () => {}, onRoot = () => {}, onReply = () => {}, maxWalkMs = 120000, activityPub = true,
+    signal,
   } = opts;
-  const fetcher = createFetcher({ fetch, proxy, perHost, maxActive, timeoutMs, userAgent, onRequest });
+  const fetcher = createFetcher({ fetch, proxy, perHost, maxActive, timeoutMs, userAgent, onRequest, signal });
+  const enter = name => {
+    signal?.throwIfAborted();
+    onPhase(name);
+  };
   const statusOf = url => {
     const hits = fetcher.log.filter(e => e.url === url && e.tag !== 'origin-api' && e.tag !== 'home');
     return hits.length ? hits[hits.length - 1].status : null;
@@ -95,7 +100,7 @@ export async function xray(input, opts = {}) {
     const [row = {}] = await select(base, QUERIES.post(url), [url], fetcher.forTag(tag));
     return { status: statusOf(url), ...row };
   };
-  onPhase('root');
+  enter('root');
   let root = input;
   let rootInfo = { status: null };
   let rootApi = null;
@@ -138,7 +143,7 @@ export async function xray(input, opts = {}) {
   const noAp = { available: false, skipped: true, reason: 'Runs only in Comunica mode' };
 
   // 2. Walk the replies collections from the root with Comunica link traversal, reporting replies as they arrive.
-  onPhase('walk');
+  enter('walk');
   await timed('walk', async () => {
     if (!activityPub) return noAp;
     if (rootInfo.status !== 200) return { available: false, reason: `Root post answered HTTP ${rootInfo.status}` };
@@ -165,7 +170,9 @@ export async function xray(input, opts = {}) {
       }
     };
     await new Promise(resolve => {
-      const timer = setTimeout(() => { stream.destroy(); resolve(); }, maxWalkMs);
+      const stop = () => { clearTimeout(timer); stream.destroy(); resolve(); };
+      const timer = setTimeout(stop, maxWalkMs);
+      signal?.addEventListener('abort', stop, { once: true });
       stream.on('data', onRow);
       stream.on('end', () => { clearTimeout(timer); resolve(); });
       stream.on('error', () => { clearTimeout(timer); resolve(); });
@@ -174,7 +181,7 @@ export async function xray(input, opts = {}) {
   });
 
   // 3. The context owner's list (FEP-7888 / FEP-f228), read with Comunica base.
-  onPhase('context');
+  enter('context');
   await timed('context', async () => {
     if (!activityPub) return noAp;
     if (!rootInfo.context) return { available: false, reason: rootInfo.status === 200 ? 'Root post has no context collection' : `Root post answered HTTP ${rootInfo.status}` };
@@ -201,7 +208,7 @@ export async function xray(input, opts = {}) {
   });
 
   // 4. The origin server's Mastodon API: not ActivityPub, but a useful reference.
-  onPhase('origin-api');
+  enter('origin-api');
   await timed('origin-api', async () => {
     const id = root.match(MASTODON_STATUS)?.[1];
     if (!id) return { available: false, reason: 'Root is not a Mastodon-style status URL' };
@@ -222,7 +229,7 @@ export async function xray(input, opts = {}) {
 
   // 5. Optional: the signed-in user's home server, which fetches with signed requests.
   if (home) {
-    onPhase('home');
+    enter('home');
     await timed('home', async () => {
       const homeFetch = fetcher.forTag('home', { direct: true });
       const api = (path, init = {}) => homeFetch(`${home.origin}${path}`, { ...init, headers: { authorization: `Bearer ${home.token}`, accept: 'application/json', ...init.headers } });
@@ -246,7 +253,7 @@ export async function xray(input, opts = {}) {
   }
 
   // 6. Probe posts that no ActivityPub strategy fetched, so we know why the walk missed them.
-  onPhase('probe');
+  enter('probe');
   const unprobed = activityPub ? [...posts.values()].filter(p => p.url !== root && statusOf(p.url) === null) : [];
   await Promise.all(unprobed.map(async p => {
     const info = await readPost(p.url, 'probe').catch(() => ({ status: statusOf(p.url) }));
@@ -254,6 +261,7 @@ export async function xray(input, opts = {}) {
     p.content ??= info.content;
   }));
 
+  signal?.throwIfAborted();
   return assemble({ input, root, rootInfo, posts, strategies, log: fetcher.log, statusOf, activityPub });
 }
 

@@ -83,6 +83,19 @@ const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).scr
     await page.waitForSelector('.feed-summary .strats', { timeout: 60000 });
     assert.equal(await page.inputValue('#post-url'), mock.bob, 'a shared link runs the X-ray on load');
 
+    await page.fill('#post-url', mock.root);
+    await page.click('#run');
+    await page.waitForSelector('.toot.root');
+    assert.ok(await page.isEnabled('#run'), 'another post can be picked while a run is going');
+    await page.fill('#post-url', mock.bob);
+    await page.click('#run');
+    await page.waitForSelector('.feed-summary .strats', { timeout: 60000 });
+    await page.waitForTimeout(500);
+    assert.equal(new URL(page.url()).searchParams.get('post'), mock.bob, 'the last pick wins');
+    assert.equal(await page.locator('.feed').count(), 1, 'the cancelled run leaves nothing behind');
+    assert.equal(await page.locator('.toot').count(), 4);
+    assert.match(await page.textContent('.feed-stats'), /The walk found 2 replies/);
+
     const bare = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     bare.on('pageerror', e => errors.push(e.message));
     if (hostedOrigin) await bare.route(`${hostedOrigin}/**`, route => route.abort());

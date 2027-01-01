@@ -99,7 +99,14 @@ const PHASES = [['root', 'Find root'], ['walk', 'Walk replies'], ['context', 'Ho
 const AP_PHASES = new Set(['context', 'walk', 'probe']);
 const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
+let currentRun = null;
+let currentFeed = null;
+
 async function runLive(url) {
+  currentRun?.abort();
+  currentFeed?.destroy();
+  const run = currentRun = new AbortController();
+  const live = () => currentRun === run;
   const comunica = mode() === 'comunica';
   if (comunica && !proxy) {
     $('live-progress').hidden = true;
@@ -122,29 +129,29 @@ async function runLive(url) {
       <div class="hosts">${[...hosts].map(([h, v]) => `<span class="host ${v.bad === 401 || v.bad === 403 ? 's401' : v.bad ? 'serr' : ''}" title="${v.n} requests">${esc(h)} ${v.n}</span>`).join('')}</div>
       <div class="counter">${requests} request${requests === 1 ? '' : 's'} to ${hosts.size} server${hosts.size === 1 ? '' : 's'}</div>`;
   };
-  const schedule = () => { frame ||= requestAnimationFrame(paint); };
+  const schedule = () => { if (live()) frame ||= requestAnimationFrame(paint); };
   prog.hidden = false;
   prog.scrollIntoView({ behavior: smooth(), block: 'start' });
-  const feed = createFeed($('live-result'), { live: comunica });
-  $('run').disabled = true;
-  $('examples').classList.add('busy');
+  const feed = currentFeed = createFeed($('live-result'), { live: comunica });
   paint();
   try {
     const result = await xray(url, {
       proxy,
       activityPub: comunica,
       home: s,
+      signal: run.signal,
       onPhase: p => {
+        if (!live()) return;
         if (phase === 'walk') feed.walkEnded();
         if (p === 'walk' && comunica) feed.walkStarted();
         done.add(phase);
         phase = p;
         schedule();
       },
-      onRoot: p => feed.root(p),
-      onReply: p => feed.reply(p),
+      onRoot: p => live() && feed.root(p),
+      onReply: p => live() && feed.reply(p),
       onRequest: (entry, stage) => {
-        if (stage !== 'end') return;
+        if (stage !== 'end' || !live()) return;
         requests++;
         const h = hosts.get(entry.host) ?? { n: 0, bad: 0 };
         h.n++;
@@ -161,6 +168,7 @@ async function runLive(url) {
       $('via-home').disabled = true;
       let got = 0;
       for (const p of list) {
+        if (!live()) return;
         $('via-home').textContent = `Fetching ${++got} of ${list.length}\u2026`;
         const st = await resolveViaHome(s, p.url).catch(() => null);
         if (st) {
@@ -168,22 +176,19 @@ async function runLive(url) {
           p.homeContent = st.content;
         }
       }
-      feed.finish(view, { onViaHome });
+      if (live()) feed.finish(view, { onViaHome });
     };
     feed.finish(view, { onViaHome });
   } catch (err) {
-    $('live-result').innerHTML = `<div class="notice"><p>The X-ray failed: ${esc(err.message)}</p></div>`;
-  } finally {
-    $('run').disabled = false;
-    $('examples').classList.remove('busy');
+    if (live()) $('live-result').innerHTML = `<div class="notice"><p>The X-ray failed: ${esc(err.message)}</p></div>`;
   }
 }
 
 // A run is reflected in the address bar, so every result can be shared as a link.
 const linkFor = url => `${location.pathname}?${new URLSearchParams({ post: url, ...(mode() === 'api' ? { mode: 'api' } : {}) })}`;
 let lastRun = {};
+// Starting a run cancels the one in progress.
 function start(url, { push = true } = {}) {
-  if ($('run').disabled) return;
   lastRun = { url, mode: mode() };
   $('post-url').value = url;
   const target = linkFor(url);

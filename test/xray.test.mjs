@@ -43,6 +43,21 @@ test('reports the root, then each reply while the walk is still running', async 
   assert.equal(replies.find(e => e[1] === m.dan)[3], m.bob, 'parent known when reported');
 });
 
+test('stops making requests once cancelled', async t => {
+  const m = await startMockFediverse();
+  t.after(() => m.close());
+  const run = new AbortController();
+  let after = 0;
+  const done = xray(m.bob, {
+    timeoutMs: 5000,
+    signal: run.signal,
+    onReply: () => run.abort(),
+    onRequest: (e, stage) => { if (stage === 'start' && run.signal.aborted) after++; },
+  });
+  await assert.rejects(done, { name: 'AbortError' });
+  assert.equal(after, 0, 'no request starts after cancelling');
+});
+
 test('finds the root through the Mastodon API when the start post needs signed requests', async t => {
   const m = await startMockFediverse();
   t.after(() => m.close());

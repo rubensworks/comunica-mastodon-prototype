@@ -50,6 +50,7 @@ export function createFeed(el, { live = true } = {}) {
   let result = null;
   let frame = 0;
   let onViaHome = null;
+  let dead = false;
 
   el.innerHTML = `<section class="feed">
     <div class="feed-head">
@@ -60,7 +61,8 @@ export function createFeed(el, { live = true } = {}) {
     <div class="feed-summary"></div>
     <ol class="toots" aria-label="Thread"></ol>
   </section>`;
-  const $q = sel => el.querySelector(sel);
+  const section = el.querySelector('.feed');
+  const $q = sel => section.querySelector(sel);
   const list = $q('.toots');
 
   const arrivals = () => [...posts.values()].filter(p => p.inWalk && p.walkMs != null).map(p => p.walkMs).sort((a, b) => a - b);
@@ -120,7 +122,7 @@ export function createFeed(el, { live = true } = {}) {
       $q('.axis-end').textContent = walkEnd == null ? sec(span) : `done ${sec(walkEnd)}`;
     }
     $q('.live-badge').hidden = walkStart == null || walkEnd != null;
-    $q('.feed').classList.toggle('live', walkStart != null && walkEnd == null);
+    section.classList.toggle('live', walkStart != null && walkEnd == null);
     $q('.feed-title h2').textContent = title;
   }
 
@@ -160,6 +162,7 @@ export function createFeed(el, { live = true } = {}) {
     if (walkStart != null && walkEnd == null && !reduceMotion()) schedule();
   }
   const schedule = (changed = false) => {
+    if (dead) return;
     dirty ||= changed;
     frame ||= requestAnimationFrame(paint);
   };
@@ -182,6 +185,10 @@ export function createFeed(el, { live = true } = {}) {
     walkEnded(ms) {
       if (walkStart != null && walkEnd == null) walkEnd = ms ?? performance.now() - walkStart;
       schedule();
+    },
+    destroy() {
+      dead = true;
+      cancelAnimationFrame(frame);
     },
     finish(view, handlers = {}) {
       result = view;

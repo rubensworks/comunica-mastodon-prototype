@@ -15,11 +15,15 @@ export function createFetcher({
   timeoutMs = 15000,
   userAgent = '',
   onRequest = () => {},
+  signal,
 } = {}) {
   const log = [];
   const queue = [];
   const hostActive = new Map();
   let active = 0;
+  signal?.addEventListener('abort', () => {
+    for (const job of queue.splice(0)) job.reject(signal.reason);
+  }, { once: true });
 
   function pump() {
     for (let i = 0; i < queue.length && active < maxActive; i++) {
@@ -42,20 +46,21 @@ export function createFetcher({
       const context = bundledContext(url);
       if (context) return Promise.resolve(withUrl(new Response(JSON.stringify(context), { headers: { 'content-type': 'application/ld+json' } }), url));
       const host = new URL(url).host;
+      if (signal?.aborted) return Promise.reject(signal.reason);
       return new Promise((resolve, reject) => {
-        queue.push({ host, run: async () => {
+        queue.push({ host, reject, run: async () => {
           const entry = { url, host, tag, status: 0, ms: 0 };
           const t0 = Date.now();
           log.push(entry);
           onRequest(entry, 'start');
           const timeout = AbortSignal.timeout(timeoutMs);
-          const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+          const signals = AbortSignal.any([init.signal, signal, timeout].filter(Boolean));
           try {
             const headers = new Headers(init.headers);
             if (userAgent) headers.set('user-agent', userAgent);
             if (headers.get('accept')?.includes('application/n-quads')) headers.set('accept', AP_ACCEPT);
             const useProxy = proxy && !direct;
-            const res = await baseFetch(useProxy ? proxy + encodeURIComponent(url) : url, { ...init, headers, signal });
+            const res = await baseFetch(useProxy ? proxy + encodeURIComponent(url) : url, { ...init, headers, signal: signals });
             entry.status = res.status;
             entry.ms = Date.now() - t0;
             onRequest(entry, 'end');
