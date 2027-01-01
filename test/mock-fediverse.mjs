@@ -74,7 +74,7 @@ export async function startMockFediverse() {
     if (pathname === '/api/v1/statuses/1/context' && !authed) {
       return json(res, 200, { ancestors: [], descendants: [status('2', bob, '1', 'Bob replies to Alice', `bob@${hostOf(B)}`), status('3', carol, '1', 'Carol replies to Alice', `carol@${hostOf(C)}`)] });
     }
-    if (pathname === '/api/v1/statuses/1') return json(res, 200, status('1', root, null, 'Root post by Alice', 'alice'));
+    if (pathname === '/api/v1/statuses/1') return json(res, 200, { ...status('1', root, null, 'Root post by Alice', 'alice'), replies_count: 2 });
     if (pathname === '/api/v1/apps' && req.method === 'POST') {
       state.apps++;
       return json(res, 200, { client_id: 'cid', client_secret: 'csecret', redirect_uri: body.redirect_uris });

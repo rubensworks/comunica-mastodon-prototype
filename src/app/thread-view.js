@@ -24,7 +24,8 @@ function threadOrder(entries, root) {
   const visit = (e, depth) => {
     if (seen.has(e.p.url)) return;
     seen.add(e.p.url);
-    out.push([e, depth, kids.get(e.p.url)?.length ?? 0]);
+    const mine = kids.get(e.p.url) ?? [];
+    out.push([e, depth, mine.length, mine.filter(k => k.p.inWalk).length]);
     for (const k of kids.get(e.p.url) ?? []) visit(k, depth + 1);
   };
   if (entries.has(root)) visit(entries.get(root), 0);
@@ -58,6 +59,16 @@ export function threadView(ctx, input) {
   let frame = 0;
   let dirty = false;
   let scrolledToFocus = false;
+  const counted = new Map();
+
+  function countReplies(url) {
+    if (counted.has(url)) return;
+    counted.set(url, null);
+    ctx.client.replyCount(url, { signal: ac.signal }).then(n => {
+      counted.set(url, n);
+      schedule(true);
+    }, () => {});
+  }
 
   ctx.setTitle('Thread');
 
@@ -84,7 +95,7 @@ export function threadView(ctx, input) {
   const arrivals = () => [...entries.values()].filter(e => e.p.inWalk && e.p.walkMs != null).map(e => e.p.walkMs).sort((a, b) => a - b);
   const elapsed = () => walkEnd ?? (walkStart == null ? 0 : performance.now() - walkStart);
 
-  function cardFor(e, depth, replies) {
+  function cardFor(e, depth, replies, found) {
     const { p, note } = e;
     const isRoot = p.url === root;
     const missing = !!result && !isRoot && !p.inWalk;
@@ -105,7 +116,7 @@ export function threadView(ctx, input) {
         return `<span class="${yes ? 'yes' : 'no'}">${yes ? '\u2713' : '\u2013'} ${c.label}</span>`;
       }).join('')}</span>` : '',
     ].join('');
-    return statusCard(n, { info, focus: p.url === focus, missing, replies, extra: chips ? `<p class="chips">${chips}</p>` : '' });
+    return statusCard(n, { info, focus: p.url === focus, missing, replies, found, counted: counted.get(p.url), extra: chips ? `<p class="chips">${chips}</p>` : '' });
   }
 
   function paintStats() {
@@ -136,7 +147,7 @@ export function threadView(ctx, input) {
 
   function paintPosts() {
     let i = 0;
-    for (const [e, depth, replies] of threadOrder(entries, root)) {
+    for (const [e, depth, replies, found] of threadOrder(entries, root)) {
       const url = e.p.url;
       let node = nodes.get(url);
       if (!node) {
@@ -150,7 +161,7 @@ export function threadView(ctx, input) {
       }
       node.classList.toggle('root', url === root);
       node.style.setProperty('--d', Math.min(depth, 6));
-      const html = cardFor(e, depth, replies);
+      const html = cardFor(e, depth, replies, found);
       if (node.drawn !== html) {
         node.innerHTML = html;
         node.drawn = html;
@@ -243,6 +254,10 @@ export function threadView(ctx, input) {
         return;
       }
       upsert(p);
+      if (status === 200) {
+        countReplies(root);
+        if (focus !== root) countReplies(focus);
+      }
     },
     onPost: upsert,
     onReply: upsert,

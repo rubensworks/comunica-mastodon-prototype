@@ -108,7 +108,15 @@ function media(list, sensitive) {
 }
 
 // One post. `n` is what Comunica read about it; `info` is its author's profile, when known.
-export function statusCard(n, { info, focus = false, boostedBy, missing, extra = '', replies, replyTo = false } = {}) {
+// `replies` counts what is shown; `found` and `counted` compare what Comunica reached with the server's own count.
+function replyStat(replies, found, counted, server) {
+  if (counted == null || (!counted && !found)) return `<span title="Replies">${ICONS.reply}${replies ? `<b>${count(replies)}</b>` : ''}</span>`;
+  const title = `Comunica found ${found} direct repl${found === 1 ? 'y' : 'ies'} by following links. ${server}\u2019s Mastodon API counts ${counted}.`;
+  const rest = found > counted ? `found, ${esc(server)} counts ${count(counted)}` : `found of ${count(counted)}`;
+  return `<span class="found" title="${esc(title)}">${ICONS.reply}<b>${count(found)}</b> ${rest}</span>`;
+}
+
+export function statusCard(n, { info, focus = false, boostedBy, missing, extra = '', replies, found = 0, counted, replyTo = false } = {}) {
   const who = handle(n.author ?? n.url, info);
   const name = info?.name || who.split('@')[1] || '';
   const text = clean(n.content);
@@ -118,7 +126,7 @@ export function statusCard(n, { info, focus = false, boostedBy, missing, extra =
   const link = n.link ?? n.url;
   const host = (() => { try { return new URL(link).host; } catch { return ''; } })();
   const stats = `<footer class="actions">
-    <span title="Replies">${ICONS.reply}${replies ? `<b>${count(replies)}</b>` : ''}</span>
+    ${replyStat(replies, found, counted, (() => { try { return new URL(n.url).host; } catch { return 'The server'; } })())}
     <span title="Boosts">${ICONS.boost}<b>${count(n.shares)}</b></span>
     <span title="Favourites">${ICONS.fav}<b>${count(n.likes)}</b></span>
     <a class="origin" href="${esc(link)}" target="_blank" rel="noopener">${ICONS.external}<span>${esc(host)}</span></a>

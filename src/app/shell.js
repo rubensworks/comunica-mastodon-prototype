@@ -7,7 +7,7 @@ import { threadView } from './thread-view.js';
 
 const TAGS = {
   walk: 'Reply walk', root: 'Thread root', post: 'Post', profile: 'Profile', counts: 'Counts', outbox: 'Posts', boost: 'Boosted post',
-  author: 'Author', webfinger: 'WebFinger', 'api-fallback': 'Mastodon API', context: 'X-ray', 'origin-api': 'X-ray', home: 'Your server', probe: 'X-ray',
+  author: 'Author', webfinger: 'WebFinger', 'api-fallback': 'Mastodon API', 'reply-count': 'Reply count (API)', context: 'X-ray', 'origin-api': 'X-ray', home: 'Your server', probe: 'X-ray',
 };
 const SPARK_BUCKETS = 30;
 const SPARK_MS = 400;

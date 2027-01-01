@@ -220,7 +220,16 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     return { status: statusOf(url), items, notes, next: next && next !== url ? next : null };
   }
 
+  // A post's direct replies as its Mastodon server counts them; ActivityPub `replies` collections carry no total.
+  async function replyCount(url, { signal } = {}) {
+    const u = new URL(url);
+    const id = u.pathname.match(/\/(\d+)\/?$/)?.[1];
+    if (!id) return null;
+    const st = await api(`${u.origin}/api/v1/statuses/${id}`, { tag: 'reply-count', signal }).catch(() => null);
+    return st && (st.uri === url || st.url === url) && Number.isFinite(st.replies_count) ? st.replies_count : null;
+  }
+
   const thread = (url, opts) => walkThread(url, { ...opts, fetcher, onQuery });
 
-  return { fetcher, statusOf, profile, note, notesIn, author, outbox, page, thread, api };
+  return { fetcher, statusOf, profile, note, notesIn, author, outbox, page, thread, api, replyCount };
 }
