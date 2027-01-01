@@ -7,7 +7,7 @@ import { threadView } from './thread-view.js';
 
 const TAGS = {
   walk: 'Reply walk', root: 'Thread root', post: 'Post', profile: 'Profile', counts: 'Counts', outbox: 'Posts', boost: 'Boosted post',
-  author: 'Author', webfinger: 'WebFinger', 'api-fallback': 'Mastodon API', 'reply-count': 'Reply count (API)', context: 'Reachability', 'origin-api': 'Reachability', home: 'Your server', probe: 'Reachability',
+  author: 'Author', webfinger: 'WebFinger', listed: 'Listed post', 'api-fallback': 'Mastodon API', 'reply-count': 'Reply count (API)', context: 'Thread list', 'origin-api': 'Reachability', home: 'Your server', probe: 'Reachability',
 };
 const SPARK_BUCKETS = 30;
 const SPARK_MS = 400;
@@ -202,6 +202,11 @@ export function createApp(el, { getProxy, getSession, onExit }) {
       let early = '';
       const ctx = {
         client, session: getSession(), navigate, replace,
+        reload: () => {
+          views.get(key)?.dispose();
+          views.delete(key);
+          show(kind, url);
+        },
         setTitle: text => (view ? setTitle(view, text) : (early = text)),
       };
       view = (kind === 'post' ? threadView : profileView)(ctx, url);

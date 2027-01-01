@@ -16,7 +16,7 @@ What each view reads, all with Comunica through one shared cache:
 | --- | --- | --- |
 | Profile | The actor, its `outbox`, `followers` and `following` collections | Comunica queries; profile fields are `schema:PropertyValue` |
 | Posts | Outbox pages: `Create` activities embed the post, `Announce` (boost) activities only name it | One query per page, plus one query per boosted post on its own server |
-| Thread | The post, its ancestors, then every `replies` collection across servers | Comunica link traversal, streamed: each reply shows as soon as its document arrives, with the time it took |
+| Thread | The post and its ancestors, then the root server's thread list if it has one, otherwise every `replies` collection across servers | Comunica for the list and for each listed post on its own server; Comunica link traversal otherwise. Streamed: each reply shows as soon as its document arrives, with the time it took |
 
 The bar at the top shows what Comunica is doing: requests made, requests in flight, servers contacted, requests per second and a short history. Clicking it opens **Under the hood**, with each Comunica query (and its SPARQL), how often it ran and how many results it gave, plus the latest requests with their status and timing. On wide screens that panel stays open beside the column.
 
@@ -27,9 +27,32 @@ Some things the client cannot read anonymously, and it says so on the page:
 
 Boosts are read with one Comunica query per boosted post rather than with link traversal: traversal would also follow the links inside each boosted post (activities, collections), which costs requests without adding anything to the timeline.
 
+## The server's thread list, and when traversal is still needed
+
+Since version 4.4, Mastodon crawls a thread's replies on the root's server and publishes what it found as the root post's `context` collection ([FEP-7888](https://w3id.org/fep/7888), [FEP-f228](https://w3id.org/fep/f228)). When the root post names one, the client starts from it: one or two requests give the list of replies, and Comunica then reads each reply from its own server. A setting on the thread view, on by default and kept in the browser, turns this off so that Comunica always follows the reply links itself. **Check reachability** runs the walk in either case, so the two can be compared.
+
+The list does not make traversal unnecessary:
+
+- It is the root server's own traversal, done server-side. Replies that never reached that server are not in it.
+- Much of the fediverse names no such collection. In our probes, posts from Misskey, Sharkey, Lemmy, Friendica and Bridgy Fed (Bluesky) had none; WordPress (ActivityPub plugin) and NodeBB did. Without a list, the client follows the reply links.
+- It names only links. Each reply still costs one request to its own server, and a server that refuses unsigned requests stays unreadable either way; the client shows those posts greyed out, with the reason.
+
+Where Mastodon does keep a list, it is close to complete. Of 37 trending threads on large Mastodon servers (January 2027, a sample biased towards Mastodon), 27 roots had a readable context collection; the other 10 refused unsigned requests, so the walk could not start either. Those 27 lists named 541 of the 542 replies that the list and the walk found together.
+
+Measured without a cache, same proxy limits, three runs each:
+
+| Thread | Path | Readable replies | Requests | Servers | All read after |
+| --- | --- | --- | --- | --- | --- |
+| Technology Connections, mas.to | thread list | 35, plus 26 listed on servers that refuse unsigned requests | 65 | 43 | 4.0 to 10.8 s |
+| | reply walk | 32 | 157 to 158 | 43 | 8.3 to 18.0 s |
+| Gargron, mastodon.social | thread list | 11 | 14 | 7 | 0.8 to 12.8 s |
+| | reply walk | 11 | 53 | 7 | 10.3 to 39.9 s |
+
+The list costs two to four times fewer requests. Times vary a lot between runs and depend on which path warms the servers' caches first, so read them as ranges.
+
 ## Reachability
 
-After a thread's walk ends, **Check reachability** compares four views of it:
+After a thread has loaded, **Check reachability** compares four views of it:
 
 | View | How | Engine |
 | --- | --- | --- |

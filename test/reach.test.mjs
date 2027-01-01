@@ -73,6 +73,55 @@ test('stops making requests once cancelled', async t => {
   assert.equal(after, 0, 'no request starts after cancelling');
 });
 
+test('starts from the server\u2019s thread list when asked, and walks only for the reachability check', async t => {
+  const m = await startMockFediverse();
+  t.after(() => m.close());
+  const phases = [];
+  const replies = [];
+  const thread = await walkThread(m.root, { timeoutMs: 5000, useContext: true, onPhase: p => phases.push(p), onReply: p => replies.push(p) });
+  assert.deepEqual(phases, ['root', 'list'], 'no link traversal while the list is there');
+  assert.equal(thread.strategies.walk.skipped, true);
+  assert.equal(thread.strategies.context.count, 2);
+  assert.equal(thread.strategies.listed.count, 1, 'Bob is read from his own server');
+  assert.equal(thread.strategies.listed.unreadable, 1, 'Carol\u2019s server refuses unsigned requests');
+  assert.deepEqual(Object.fromEntries(replies.map(p => [p.url, p.readable])), { [m.bob]: true, [m.carol]: false }, 'each listed post is reported once it was read');
+  assert.equal(thread.posts.get(m.bob).content, '<p>Bob replies to Alice</p>');
+  assert.equal(thread.posts.has(m.dan), false, 'the list misses Dan, who never reached the root\u2019s server');
+  assert.equal(thread.fetcher.log.some(e => e.tag === 'walk'), false);
+
+  const r = await thread.compare();
+  assert.equal(r.strategies.walk.count, 2, 'the reachability check runs the walk it skipped');
+  assert.equal(r.posts.find(p => p.url === m.dan).reason, 'walk');
+  assert.equal(r.strategies.context.requests, 1, 'the list is not read twice');
+});
+
+test('counts the opened reply and its ancestors as read when starting from the thread list', async t => {
+  const m = await startMockFediverse();
+  t.after(() => m.close());
+  const thread = await walkThread(m.dan, { timeoutMs: 5000, useContext: true });
+  assert.equal(thread.root, m.root);
+  assert.equal(thread.posts.get(m.dan).readable, true, 'Dan was read on the way up');
+  assert.equal(thread.posts.get(m.bob).readable, true);
+  assert.equal(thread.posts.get(m.carol).readable, false);
+});
+
+test('walks the replies when the root has no thread list, even when asked to use one', async t => {
+  const m = await startMockFediverse();
+  t.after(() => m.close());
+  // The same servers, as software that names no context collection.
+  const noContext = async (url, init) => {
+    const res = await fetch(url, init);
+    if (!(res.headers.get('content-type') ?? '').includes('activity+json')) return res;
+    const { context, ...doc } = await res.json();
+    return new Response(JSON.stringify(doc), { status: res.status, headers: { 'content-type': 'application/activity+json' } });
+  };
+  const phases = [];
+  const thread = await walkThread(m.root, { timeoutMs: 5000, useContext: true, fetch: noContext, onPhase: p => phases.push(p) });
+  assert.deepEqual(phases, ['root', 'walk']);
+  assert.equal(thread.rootPost.context, null);
+  assert.equal(thread.strategies.walk.count, 2);
+});
+
 test('finds the root through the Mastodon API when the start post needs signed requests', async t => {
   const m = await startMockFediverse();
   t.after(() => m.close());

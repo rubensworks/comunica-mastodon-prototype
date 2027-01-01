@@ -1,17 +1,22 @@
-// A thread, drawn as Comunica's link traversal finds its replies; the reachability check runs on request.
+// A thread, drawn as its replies arrive: from the root server's thread list when it has one, else by link traversal.
+// The reachability check runs on request.
 import { esc, colsFor, strategyCards, summaryText, hiddenReplies, viaHomeNotice, reasonChip, REASON_TEXT } from '../ui.js';
 import { resolveViaHome } from '../auth.js';
 import { statusCard } from './cards.js';
 
 const sec = ms => `${(ms / 1000).toFixed(1)} s`;
-const PHASE_TEXT = { context: 'Reading the home server\u2019s list', 'origin-api': 'Asking the origin server\u2019s Mastodon API', home: 'Asking your server', probe: 'Checking the replies the walk missed' };
+const PHASE_TEXT = { walk: 'Following reply links', context: 'Reading the home server\u2019s list', 'origin-api': 'Asking the origin server\u2019s Mastodon API', home: 'Asking your server', probe: 'Checking the replies the walk missed' };
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const LIST_KEY = 'xray:thread-list';
+const useList = () => localStorage.getItem(LIST_KEY) !== 'off';
+const refusal = status => (status === 401 || status === 403 ? `refuses unsigned requests (HTTP ${status})`
+  : status === 404 || status === 410 ? `says it is gone (HTTP ${status})` : `could not be read${status ? ` (HTTP ${status})` : ''}`);
 
 // Mastodon-style actor URL for a post URL, for posts whose own document could not be read.
 const actorGuess = url => url.match(/^(https?:\/\/[^/]+\/users\/[^/]+)\/statuses\//)?.[1];
 
 // Depth-first thread order; replies whose parent hasn't arrived yet go last.
-function threadOrder(entries, root) {
+function threadOrder(entries, root, found) {
   const kids = new Map();
   for (const e of entries.values()) {
     const parent = e.p.parent;
@@ -25,7 +30,7 @@ function threadOrder(entries, root) {
     if (seen.has(e.p.url)) return;
     seen.add(e.p.url);
     const mine = kids.get(e.p.url) ?? [];
-    out.push([e, depth, mine.length, mine.filter(k => k.p.inWalk).length]);
+    out.push([e, depth, mine.length, mine.filter(k => found(k.p)).length]);
     for (const k of kids.get(e.p.url) ?? []) visit(k, depth + 1);
   };
   if (entries.has(root)) visit(entries.get(root), 0);
@@ -39,11 +44,18 @@ export function threadView(ctx, input) {
   el.innerHTML = `<section class="walk-panel">
       <p class="walk-stats" aria-live="polite">Looking for the start of the thread\u2026</p>
       <div class="arrivals" aria-hidden="true" hidden><div class="track"></div><div class="axis"><span>0 s</span><span class="axis-end"></span></div></div>
+      <label class="list-setting"><input type="checkbox" class="use-list"> Start from the server\u2019s own thread list when it has one <span>Off: Comunica always follows the reply links itself.</span></label>
       <div class="reach-box"></div>
     </section>
     <ol class="thread" aria-label="Thread"></ol>`;
   const $q = sel => el.querySelector(sel);
   const list = $q('.thread');
+  const toggle = $q('.use-list');
+  toggle.checked = useList();
+  toggle.onchange = () => {
+    localStorage.setItem(LIST_KEY, toggle.checked ? 'on' : 'off');
+    ctx.reload();
+  };
   const ac = new AbortController();
   const entries = new Map();
   const nodes = new Map();
@@ -51,6 +63,9 @@ export function threadView(ctx, input) {
   let focus = null;
   let rootStatus = null;
   let walkStart = null;
+  // 'list': read from the root server's thread list; 'walk': link traversal.
+  let mode = null;
+  let hasList = false;
   let walkEnd = null;
   let walked = false;
   let comparing = false;
@@ -92,13 +107,17 @@ export function threadView(ctx, input) {
     schedule(true);
   }
 
-  const arrivals = () => [...entries.values()].filter(e => e.p.inWalk && e.p.walkMs != null).map(e => e.p.walkMs).sort((a, b) => a - b);
+  // What the chosen path made readable, and when.
+  const found = p => (mode === 'list' ? p.readable === true : p.inWalk);
+  const arrivalOf = p => (mode === 'list' ? p.listMs : p.walkMs);
+  const arrivals = () => [...entries.values()].filter(e => found(e.p) && arrivalOf(e.p) != null).map(e => arrivalOf(e.p)).sort((a, b) => a - b);
+  const rootHost = () => (root ? new URL(root).host : 'the server');
   const elapsed = () => walkEnd ?? (walkStart == null ? 0 : performance.now() - walkStart);
 
-  function cardFor(e, depth, replies, found) {
+  function cardFor(e, depth, replies, reached) {
     const { p, note } = e;
     const isRoot = p.url === root;
-    const missing = !!result && !isRoot && !p.inWalk;
+    const missing = !isRoot && (result ? !p.inWalk && !p.readable : mode === 'list' && p.readable === false);
     const n = {
       url: p.url,
       author: note?.author ?? actorGuess(p.url),
@@ -107,8 +126,10 @@ export function threadView(ctx, input) {
       cw: note?.cw, sensitive: note?.sensitive, media: note?.media, likes: note?.likes, shares: note?.shares, link: note?.link,
     };
     const info = e.info ?? (p.author?.startsWith('@') ? { username: p.author.split('@')[1] } : null);
+    const at = found(p) ? arrivalOf(p) : null;
     const chips = [
-      p.inWalk && p.walkMs != null ? `<span class="arrived" title="Comunica reported this reply ${sec(p.walkMs)} after it started following links">after ${sec(p.walkMs)}</span>` : '',
+      at != null ? `<span class="arrived" title="${mode === 'list' ? `Comunica read this reply from its own server ${sec(at)} after it started reading the thread list` : `Comunica reported this reply ${sec(at)} after it started following links`}">after ${sec(at)}</span>` : '',
+      mode === 'list' && p.readable === false && !p.viaHome ? `<span class="list-note">Listed by ${esc(rootHost())}, but its own server ${refusal(p.listStatus)}</span>` : '',
       p.viaHome ? '<span class="via-tag">Fetched by your server</span>' : '',
       result && !isRoot ? `<span title="${esc(REASON_TEXT[p.reason] ?? '')}">${reasonChip(p)}</span>` : '',
       result && !isRoot ? `<span class="known">${colsFor(result).map(c => {
@@ -116,7 +137,7 @@ export function threadView(ctx, input) {
         return `<span class="${yes ? 'yes' : 'no'}">${yes ? '\u2713' : '\u2013'} ${c.label}</span>`;
       }).join('')}</span>` : '',
     ].join('');
-    return statusCard(n, { info, focus: p.url === focus, missing, replies, found, counted: counted.get(p.url), extra: chips ? `<p class="chips">${chips}</p>` : '' });
+    return statusCard(n, { info, focus: p.url === focus, missing, replies, found: reached, counted: counted.get(p.url), extra: chips ? `<p class="chips">${chips}</p>` : '' });
   }
 
   function paintStats() {
@@ -126,9 +147,16 @@ export function threadView(ctx, input) {
     if (rootStatus != null && rootStatus !== 200) {
       stats.innerHTML = `The post\u2019s server answered HTTP ${esc(rootStatus)} to an unsigned request, so Comunica can\u2019t read this thread anonymously.${result ? '' : ' The reachability check can still ask the servers\u2019 APIs.'}`;
     } else if (walkStart == null) {
-      stats.textContent = root ? 'Found the start of the thread. Following its reply links\u2026' : 'Looking for the start of the thread\u2026';
+      stats.textContent = root ? 'Found the start of the thread\u2026' : 'Looking for the start of the thread\u2026';
+    } else if (mode === 'list') {
+      const refused = [...entries.values()].filter(e => e.p.readable === false).length;
+      const listed = thread?.strategies.context;
+      const first = n ? `, the first after <b>${sec(times[0])}</b>` : '';
+      stats.innerHTML = walkEnd == null
+        ? `<span class="clock">${sec(elapsed())}</span> Comunica read ${esc(rootHost())}\u2019s own thread list and is now reading each reply from its own server: <b>${n}</b> so far${first}.`
+        : `${esc(rootHost())}\u2019s thread list named <b>${listed?.count ?? n + refused}</b> repl${listed?.count === 1 ? 'y' : 'ies'} (${listed?.requests ?? '?'} request${listed?.requests === 1 ? '' : 's'}). Comunica read <b>${n}</b> of them from their own servers${first}${n > 1 ? `, all within <b>${sec(times[n - 1])}</b>` : ''}.${refused ? ` ${refused === 1 ? '1 is on a server that refuses unsigned requests or no longer has it' : `${refused} are on servers that refuse unsigned requests or no longer have them`}.` : ''} Replies that never reached ${esc(rootHost())} are not in its list; switch the setting off to follow the reply links instead.`;
     } else if (walkEnd == null) {
-      stats.innerHTML = `<span class="clock">${sec(elapsed())}</span> Comunica is following reply links across servers: <b>${n}</b> repl${n === 1 ? 'y' : 'ies'} so far${n ? `, the first after <b>${sec(times[0])}</b>` : ''}.`;
+      stats.innerHTML = `<span class="clock">${sec(elapsed())}</span> ${useList() && !hasList ? `${esc(rootHost())} keeps no thread list, so ` : ''}Comunica is following reply links across servers: <b>${n}</b> repl${n === 1 ? 'y' : 'ies'} so far${n ? `, the first after <b>${sec(times[0])}</b>` : ''}.`;
     } else {
       const half = n ? times[Math.ceil(n / 2) - 1] : 0;
       stats.innerHTML = n
@@ -147,7 +175,7 @@ export function threadView(ctx, input) {
 
   function paintPosts() {
     let i = 0;
-    for (const [e, depth, replies, found] of threadOrder(entries, root)) {
+    for (const [e, depth, replies, reached] of threadOrder(entries, root, found)) {
       const url = e.p.url;
       let node = nodes.get(url);
       if (!node) {
@@ -161,7 +189,7 @@ export function threadView(ctx, input) {
       }
       node.classList.toggle('root', url === root);
       node.style.setProperty('--d', Math.min(depth, 6));
-      const html = cardFor(e, depth, replies, found);
+      const html = cardFor(e, depth, replies, reached);
       if (node.drawn !== html) {
         node.innerHTML = html;
         node.drawn = html;
@@ -243,10 +271,12 @@ export function threadView(ctx, input) {
   ctx.client.thread(input, {
     signal: ac.signal,
     home: ctx.session,
+    useContext: useList(),
     onRoot: (p, status, focused) => {
       root = p.url;
       focus = focused;
       rootStatus = status;
+      hasList = !!p.context;
       if (status === 200 && !p.published && !p.content) {
         // Not a post: probably a profile link.
         ac.abort();
@@ -262,12 +292,15 @@ export function threadView(ctx, input) {
     onPost: upsert,
     onReply: upsert,
     onPhase: phase => {
-      if (phase === 'walk' && rootStatus === 200) walkStart = performance.now();
+      if ((phase === 'walk' || phase === 'list') && rootStatus === 200) {
+        mode = phase;
+        walkStart = performance.now();
+      }
       schedule();
     },
   }).then(t => {
     thread = t;
-    if (walkStart != null) walkEnd = t.strategies.walk?.ms ?? performance.now() - walkStart;
+    if (walkStart != null) walkEnd = mode === 'list' ? (t.strategies.context?.ms ?? 0) + (t.strategies.listed?.ms ?? 0) : t.strategies.walk?.ms ?? performance.now() - walkStart;
     walked = true;
     ctx.setTitle(`Thread on ${new URL(t.root).host}`);
     reachButton();

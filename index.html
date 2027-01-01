@@ -81,7 +81,7 @@
           <ul>
             <li><b>Profiles</b>: one Comunica query over the actor document, and one per collection for the counts. mastodon.social and some other servers refuse unsigned requests for actor documents; then the header comes from the server&rsquo;s Mastodon API, and the client says so.</li>
             <li><b>Posts</b>: the outbox, page by page. Boosts only link to the boosted post, so the client reads each one from the server it lives on.</li>
-            <li><b>Threads</b>: Comunica link traversal follows the reply collections from server to server, and each reply appears as soon as its document arrives.</li>
+            <li><b>Threads</b>: when the root post names its server&rsquo;s thread list (recent Mastodon does), Comunica reads that list, then each reply from its own server. Otherwise, or with the setting off, Comunica link traversal follows the reply collections from server to server. Either way, each reply appears as soon as its document arrives.</li>
             <li><b>Under the hood</b>: the meter at the top counts every request, and its panel lists them with the queries that made them. Documents are cached for ten minutes, so going back costs nothing.</li>
           </ul>
           <h3>Reachability: four views of one thread</h3>

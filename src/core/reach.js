@@ -70,7 +70,7 @@ export async function walkThread(input, opts = {}) {
   const {
     proxy = '', fetch, perHost, maxActive, timeoutMs, userAgent,
     home = null, onRequest = () => {}, onPhase = () => {}, onRoot = () => {}, onPost = () => {}, onReply = () => {}, maxWalkMs = 120000,
-    signal,
+    useContext = false, signal,
   } = opts;
   const fetcher = opts.fetcher ?? createFetcher({ fetch, proxy, perHost, maxActive, timeoutMs, userAgent, onRequest, signal });
   let enter = name => {
@@ -153,18 +153,19 @@ export async function walkThread(input, opts = {}) {
     rootPost.apiContent = rootApi.content;
     rootPost.author = acctOf(rootApi, root) ?? rootPost.author;
   }
+  rootPost.context = rootInfo.context ?? null;
   onRoot(rootPost, rootInfo.status, chain[0]?.[0] ?? root);
   for (const [url, info] of chain) {
     const p = post(url);
     p.parent = info.parent;
     p.content = info.content;
     p.published = info.published;
+    p.readable = true;
     onPost(p);
   }
 
-  // 2. Walk the replies collections from the root with Comunica link traversal, reporting replies as they arrive.
-  enter('walk');
-  await timed('walk', async () => {
+  // Comunica link traversal over the replies collections from the root, reporting replies as they arrive.
+  const runWalk = async walkSignal => {
     if (rootInfo.status !== 200) return { available: false, reason: `Root post answered HTTP ${rootInfo.status}` };
     const t0 = Date.now();
     const traversal = new TraversalEngine();
@@ -194,14 +195,73 @@ export async function walkThread(input, opts = {}) {
     await new Promise(resolve => {
       const stop = () => { clearTimeout(timer); stream.destroy(); resolve(); };
       const timer = setTimeout(stop, maxWalkMs);
-      signal?.addEventListener('abort', stop, { once: true });
+      walkSignal?.addEventListener('abort', stop, { once: true });
       stream.on('data', onRow);
       stream.on('end', () => { clearTimeout(timer); resolve(); });
       stream.on('error', () => { clearTimeout(timer); resolve(); });
     });
     walkDone(rows);
     return { available: true, count: [...posts.values()].filter(p => p.inWalk).length };
-  });
+  };
+
+  // The root server's own list of the thread (FEP-7888 context collection), read with Comunica base.
+  const readList = async label => {
+    const tag = tagged('context');
+    const [owner] = await ask(`${label}: owner`, QUERIES.contextOwner(rootInfo.context), [rootInfo.context], tag);
+    const todo = [rootInfo.context];
+    const seen = new Set();
+    let count = 0;
+    while (todo.length && seen.size < 30) {
+      const doc = todo.shift();
+      if (seen.has(doc)) continue;
+      seen.add(doc);
+      for (const { item } of await ask(label, QUERIES.contextItems(doc), [doc], tag)) {
+        if (!/^https?:/.test(item)) continue;
+        post(item).inContext = true;
+        count++;
+      }
+      for (const { next } of await ask(label, QUERIES.contextNext(doc), [doc], tag)) {
+        if (/^https?:/.test(next) && !seen.has(next)) todo.push(next);
+      }
+    }
+    if (statusOf(rootInfo.context) !== 200) return { available: false, reason: `Context collection answered HTTP ${statusOf(rootInfo.context)}` };
+    return { available: true, url: rootInfo.context, owner: owner?.owner ?? null, count: count - (posts.get(root)?.inContext ? 1 : 0) };
+  };
+
+  // 2. With useContext, start from the root server's list when it has one, and read each listed post from its own server.
+  let listed = false;
+  if (useContext && rootInfo.status === 200 && rootInfo.context) {
+    enter('list');
+    const t0 = Date.now();
+    await timed('context', () => readList('Server\u2019s thread list'));
+    listed = strategies.context.available;
+    if (listed) {
+      const known = new Set([root, ...chain.map(([url]) => url)]);
+      const todo = [...posts.values()].filter(p => p.inContext && !known.has(p.url));
+      await timed('listed', async () => {
+        await Promise.all(todo.map(async p => {
+          const info = await readPost(p.url, 'listed').catch(() => ({ status: statusOf(p.url) }));
+          if (signal?.aborted) return;
+          p.listMs = Date.now() - t0;
+          p.readable = info.status === 200;
+          p.listStatus = info.status;
+          if (p.parent === undefined && info.parent) p.parent = info.parent;
+          p.content ??= info.content;
+          p.published ??= info.published;
+          onReply(p);
+        }));
+        return { available: true, count: todo.filter(p => p.readable).length, unreadable: todo.filter(p => !p.readable).length };
+      });
+    }
+  }
+
+  // 3. Otherwise walk the replies collections.
+  if (listed) {
+    strategies.walk = { available: false, skipped: true, reason: 'Started from the server\u2019s thread list' };
+  } else {
+    enter('walk');
+    await timed('walk', () => runWalk(signal));
+  }
 
   // The other strategies, on demand; they can run with their own signal and home server.
   const compare = async (more = {}) => {
@@ -211,33 +271,18 @@ export async function walkThread(input, opts = {}) {
       comparePhase(name);
     };
     tagged = (tag, options = {}) => fetcher.forTag(tag, { ...options, signal: compareSignal });
-    // 3. The context owner's list (FEP-7888 / FEP-f228), read with Comunica base.
+    if (strategies.walk?.skipped) {
+      enter('walk');
+      await timed('walk', () => runWalk(compareSignal));
+    }
+    // 4. The context owner's list (FEP-7888 / FEP-f228), unless the thread started from it.
     enter('context');
-    await timed('context', async () => {
+    if (!strategies.context) await timed('context', async () => {
       if (!rootInfo.context) return { available: false, reason: rootInfo.status === 200 ? 'Root post has no context collection' : `Root post answered HTTP ${rootInfo.status}` };
-      const tag = tagged('context');
-      const [owner] = await ask('Reachability: context owner', QUERIES.contextOwner(rootInfo.context), [rootInfo.context], tag);
-      const todo = [rootInfo.context];
-      const seen = new Set();
-      let count = 0;
-      while (todo.length && seen.size < 30) {
-        const doc = todo.shift();
-        if (seen.has(doc)) continue;
-        seen.add(doc);
-        for (const { item } of await ask('Reachability: server\u2019s list', QUERIES.contextItems(doc), [doc], tag)) {
-          if (!/^https?:/.test(item)) continue;
-          post(item).inContext = true;
-          count++;
-        }
-        for (const { next } of await ask('Reachability: server\u2019s list', QUERIES.contextNext(doc), [doc], tag)) {
-          if (/^https?:/.test(next) && !seen.has(next)) todo.push(next);
-        }
-      }
-      if (statusOf(rootInfo.context) !== 200) return { available: false, reason: `Context collection answered HTTP ${statusOf(rootInfo.context)}` };
-      return { available: true, url: rootInfo.context, owner: owner?.owner ?? null, count: count - (posts.get(root)?.inContext ? 1 : 0) };
+      return readList('Reachability: server\u2019s list');
     });
 
-    // 4. The origin server's Mastodon API: not ActivityPub, but a useful reference.
+    // 5. The origin server's Mastodon API: not ActivityPub, but a useful reference.
     enter('origin-api');
     await timed('origin-api', async () => {
       const id = root.match(MASTODON_STATUS)?.[1];
@@ -257,7 +302,7 @@ export async function walkThread(input, opts = {}) {
       return { available: true, count: descendants.length };
     });
 
-    // 5. Optional: the signed-in user's home server, which fetches with signed requests.
+    // 6. Optional: the signed-in user's home server, which fetches with signed requests.
     if (compareHome) {
       enter('home');
       await timed('home', async () => {
@@ -282,7 +327,7 @@ export async function walkThread(input, opts = {}) {
       });
     }
 
-    // 6. Probe posts that no ActivityPub strategy fetched, so we know why the walk missed them.
+    // 7. Probe posts that no ActivityPub strategy fetched, so we know why the walk missed them.
     enter('probe');
     const unprobed = [...posts.values()].filter(p => p.url !== root && statusOf(p.url) === null);
     await Promise.all(unprobed.map(async p => {

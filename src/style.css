@@ -263,6 +263,10 @@ label { display: block; font-size: 14px; font-weight: 500; margin: 8px 0 4px; }
 .reach-result .strat { background: var(--alt); padding: 10px 12px; }
 .reach-result .strat h3 { font-size: 14px; margin: 0 0 2px; }
 .reach-result .strat b { font-size: 26px; }
+.list-setting { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 10px 0 0; font-size: 14px; cursor: pointer; }
+.list-setting input { width: 16px; height: 16px; margin: 0; align-self: center; accent-color: var(--acc); }
+.list-setting span { flex-basis: 100%; padding-left: 24px; color: var(--muted); font-size: 13px; }
+.list-note { font-size: 13px; color: var(--muted); }
 .thread { list-style: none; margin: 0; padding: 0; }
 .thread > li { position: relative; }
 .thread > li > .status { padding-left: calc(16px + var(--d, 0) * 22px); }

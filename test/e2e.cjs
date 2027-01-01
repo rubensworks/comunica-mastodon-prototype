@@ -79,25 +79,41 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
     assert.ok(await page.isVisible('.activity .queries >> text=Read profile'), 'the activity panel lists the queries');
     await shot(page, 'e2e-profile');
 
-    // Alice's own post opens its thread; replies stream in.
+    // Alice's own post opens its thread, read from her server's thread list by default.
     await page.locator('.timeline .status:not(:has(.boosted)) .content').click();
     await page.waitForSelector('.reach-run', { timeout: 60000 });
     assert.deepEqual(routeOf(page), { post: mock.root });
     assert.ok(await page.isVisible('.back'), 'Back shows once there is somewhere to go back to');
-    assert.match(await text(page, '.walk-stats'), /Comunica found 2 replies/);
-    const cards = await page.$$eval('.thread .status', els => els.map(e => e.textContent.replace(/\s+/g, ' ')));
-    assert.equal(cards.length, 3, 'root plus the two walked replies');
+    assert.ok(await page.isChecked('.use-list'), 'the thread list is used by default');
+    assert.match(await text(page, '.walk-stats'), /thread list named 2 replies \(1 request\)\. Comunica read 1 of them from their own servers/);
+    let cards = await page.$$eval('.thread .status', els => els.map(e => e.textContent.replace(/\s+/g, ' ')));
+    assert.equal(cards.length, 3, 'root plus the two listed replies');
     assert.ok(cards[0].includes('Root post by Alice'), 'the root comes first');
-    assert.ok(cards.some(c => c.includes('Dan replies to Bob') && /after \d+\.\d s/.test(c)), 'each reply shows when it arrived');
+    assert.ok(cards.some(c => c.includes('Bob replies to Alice') && /after \d+\.\d s/.test(c)), 'each reply shows when it was read');
+    assert.match(await text(page, '.thread .status.missing'), /its own server refuses unsigned requests \(HTTP 401\)/, 'Carol is listed, but her server refuses');
     assert.equal(await count(page, '.thread .status.focus'), 1, 'the opened post is highlighted');
-    assert.match(await text(page, '.thread .status.focus .found'), /^1 found of 2$/, 'direct replies reached against the server\u2019s own count');
+    assert.match(await text(page, '.thread .status.focus .found'), /^1 found of 2$/, 'direct replies read against the server\u2019s own count');
 
-    // The reachability check runs only on demand.
+    // The reachability check walks the reply links too, and finds the reply the list missed.
     await page.click('.reach-run');
     await page.waitForSelector('.reach-result .strats', { timeout: 60000 });
     assert.match(await text(page, '.reach-result > p'), /The reply walk reached 2 of 3 known replies/);
-    assert.equal(await count(page, '.thread .status.missing'), 1, 'Carol is listed but greyed out');
+    assert.ok(await page.isVisible('.thread .status >> text=Dan replies to Bob'), 'Dan, who never reached Alice\u2019s server, appears');
+    assert.equal(await count(page, '.thread .status.missing'), 1, 'only Carol is greyed out');
     await shot(page, 'e2e-thread');
+
+    // Without the list, Comunica follows the reply links from the start.
+    await page.uncheck('.use-list');
+    await page.waitForFunction(() => /Comunica found 2 replies by following links/.test(document.querySelector('.walk-stats')?.textContent ?? ''), null, { timeout: 60000 });
+    cards = await page.$$eval('.thread .status', els => els.map(e => e.textContent.replace(/\s+/g, ' ')));
+    assert.equal(cards.length, 3, 'root plus the two walked replies');
+    assert.ok(cards.some(c => c.includes('Dan replies to Bob') && /after \d+\.\d s/.test(c)));
+    assert.equal(await count(page, '.thread .status.missing'), 0, 'the walk never learns about Carol');
+    assert.ok(!(await page.isChecked('.use-list')), 'the setting is kept');
+    await page.check('.use-list');
+    await page.waitForSelector('.walk-stats >> text=thread list named', { timeout: 60000 });
+    await page.click('.reach-run');
+    await page.waitForSelector('.reach-result .strats', { timeout: 60000 });
 
     // Click through to an author on another server, then back through history.
     await page.locator('.thread .status', { hasText: 'Dan replies' }).locator('.name').click();
