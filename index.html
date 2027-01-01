@@ -17,6 +17,7 @@
     <nav class="nav">
       <a href="./" class="brand" aria-current="page">Traversodon</a>
       <a href="./findings.html">Findings</a>
+      <a href="#why">Why</a>
       <a href="#how">How it works</a>
       <a href="https://github.com/rubensworks/comunica-mastodon-prototype">Source</a>
     </nav>
@@ -44,6 +45,34 @@
 </header>
 
 <main>
+  <section class="band alt" id="why">
+    <div class="wrap">
+      <h2>Why read this way</h2>
+      <p class="why-lede">Your server keeps doing what only it can do: your posts, your follows and notifications, moderation, and signed requests. Reading the rest of the fediverse can happen in the client.</p>
+      <div class="how">
+        <div>
+          <h3>What it brings</h3>
+          <ul>
+            <li><b>Complete views</b>: a remote profile shows all its posts, not only those your server received, and a thread shows replies your server never got.</li>
+            <li><b>Fresh data</b>: edits, deletions and counts come from each post&rsquo;s own server.</li>
+            <li><b>Less for your server to do</b>: no crawling of threads, and no stored copies of posts and media that someone only looked at once. Small and single-user servers gain the most.</li>
+            <li><b>Any ActivityPub software</b>: the same client reads posts from Mastodon, Sharkey, WordPress or NodeBB, and even plain JSON files on a static web server.</li>
+            <li><b>No account needed</b> for public posts, and every post visibly comes from its own server.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>What it does not replace</h3>
+          <ul>
+            <li><b>Push federation</b>: your timeline, notifications and direct messages still arrive at your server.</li>
+            <li><b>Signed requests</b>: in busy threads, many replies sit on servers that refuse unsigned requests. Your server has to fetch those.</li>
+            <li><b>Cost moves, it does not vanish</b>: each reader fetches from the author&rsquo;s server. Posts are already cacheable for three minutes, which a CDN can absorb.</li>
+            <li><b>Browsers need a proxy</b> today, because ActivityPub documents carry no CORS headers. Your server&rsquo;s domain blocks only apply if the client enforces them.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="band" id="live">
     <div class="wrap">
       <div class="settings">

@@ -1,6 +1,21 @@
 // Comunica's browser Accept header is cut to 128 bytes and ends in */*, which makes Rails apps such as
 // Mastodon ignore it and serve HTML. Document requests therefore ask for ActivityStreams explicitly.
 export const AP_ACCEPT = 'application/activity+json, application/ld+json;q=0.9';
+// Static hosts serve ActivityPub files as plain application/json; read their embedded @context anyway.
+export const QUERY_CONTEXT = { lenient: true, '@comunica/actor-rdf-parse-jsonld:parserOptions': { ignoreMissingContextLinkHeader: true } };
+
+// Comunica 5.6 loses property path results when queries over the same document overlap in one engine,
+// so such queries run one after another; queries over other documents still run in parallel.
+export function oneAtATimePerSource() {
+  const tails = new Map();
+  return (key, fn) => {
+    const run = (tails.get(key) ?? Promise.resolve()).then(fn);
+    const tail = run.catch(() => {});
+    tails.set(key, tail);
+    tail.then(() => tails.get(key) === tail && tails.delete(key));
+    return run;
+  };
+}
 
 import { CONTEXTS } from './contexts.js';
 

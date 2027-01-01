@@ -151,12 +151,13 @@ export function threadView(ctx, input) {
       stats.textContent = root ? 'Found the start of the thread\u2026' : 'Looking for the start of the thread\u2026';
     } else if (mode === 'list') {
       const refused = [...entries.values()].filter(e => e.p.readable === false).length;
-      const read = [...entries.values()].filter(e => e.p.url !== root && e.p.readable === true).length;
+      const read = [...entries.values()].filter(e => e.p.url !== root && e.p.inContext && e.p.readable === true).length;
+      const unlisted = focus && focus !== root && !entries.get(focus)?.p.inContext;
       const listed = thread?.strategies.context;
       const first = n ? `, the first after <b>${sec(times[0])}</b>` : '';
       stats.innerHTML = walkEnd == null
         ? `<span class="clock">${sec(elapsed())}</span> Comunica read ${esc(rootHost())}\u2019s own thread list and is now reading each reply from its own server: <b>${n}</b> so far${first}.`
-        : `${esc(rootHost())}\u2019s thread list named <b>${listed?.count ?? read + refused}</b> repl${listed?.count === 1 ? 'y' : 'ies'} (${listed?.requests ?? '?'} request${listed?.requests === 1 ? '' : 's'}). Comunica read <b>${read}</b> of them from their own servers${first}${n > 1 ? `, all within <b>${sec(times[n - 1])}</b>` : ''}.${refused ? ` ${refused === 1 ? '1 is on a server that refuses unsigned requests or no longer has it' : `${refused} are on servers that refuse unsigned requests or no longer have them`}.` : ''} Replies that never reached ${esc(rootHost())} are not in its list; switch the setting off to follow the reply links instead.`;
+        : `${esc(rootHost())}\u2019s thread list named <b>${listed?.count ?? read + refused}</b> repl${listed?.count === 1 ? 'y' : 'ies'} (${listed?.requests ?? '?'} request${listed?.requests === 1 ? '' : 's'}). Comunica read <b>${read}</b> of them from their own servers${first}${n > 1 ? `, all within <b>${sec(times[n - 1])}</b>` : ''}.${refused ? ` ${refused === 1 ? '1 is on a server that refuses unsigned requests or no longer has it' : `${refused} are on servers that refuse unsigned requests or no longer have them`}.` : ''} Replies that never reached ${esc(rootHost())} are not in its list${unlisted ? ', like the post you opened' : ''}; switch the setting off to follow the reply links instead.`;
     } else if (walkEnd == null) {
       stats.innerHTML = `<span class="clock">${sec(elapsed())}</span> ${useList() && !hasList ? `${esc(rootHost())} keeps no thread list, so ` : ''}Comunica is following reply links across servers: <b>${n}</b> repl${n === 1 ? 'y' : 'ies'} so far${n ? `, the first after <b>${sec(times[0])}</b>` : ''}.`;
     } else if (!n && !hasList && !hasReplies) {

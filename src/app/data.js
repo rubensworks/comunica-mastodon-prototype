@@ -1,6 +1,6 @@
 // Everything the client shows is read here: Comunica queries over ActivityPub documents, through one cached fetcher.
 import { QueryEngine } from '@comunica/query-sparql';
-import { createFetcher } from '../core/fetcher.js';
+import { createFetcher, QUERY_CONTEXT, oneAtATimePerSource } from '../core/fetcher.js';
 import { walkThread } from '../core/reach.js';
 
 const PREFIX = `PREFIX as: <https://www.w3.org/ns/activitystreams#>
@@ -78,6 +78,7 @@ export function acctOf(input) {
 export function createClient({ proxy, onRequest = () => {}, onQuery = () => () => {} }) {
   const fetcher = createFetcher({ proxy, cache: true, onRequest, perHost: 2, maxActive: 8 });
   const engine = new QueryEngine();
+  const serial = oneAtATimePerSource();
   const authors = new Map();
 
   const statusOf = url => {
@@ -95,8 +96,7 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
         engine.invalidateHttpCache(typeof input === 'string' ? input : input.url);
         throw error;
       });
-      const stream = await engine.queryBindings(sparql, { sources: [source], fetch, lenient: true });
-      rows = (await stream.toArray()).map(toRow);
+      rows = await serial(source, async () => (await (await engine.queryBindings(sparql, { ...QUERY_CONTEXT, sources: [source], fetch })).toArray()).map(toRow));
       return rows;
     } finally {
       done(rows.length);

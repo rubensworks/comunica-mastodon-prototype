@@ -50,6 +50,18 @@ Measured without a cache, same proxy limits, three runs each:
 
 The list costs two to four times fewer requests. Times vary a lot between runs and depend on which path warms the servers' caches first, so read them as ranges.
 
+## Static profiles
+
+A profile can be plain files: an actor document, an outbox and post documents, on any static web server. Traversodon reads them like any other server, including a post whose `inReplyTo` points into a thread elsewhere: opening it climbs into that thread and reads the rest from the other servers. Tested with Python's built-in file server, which serves the files as `application/json`.
+
+What a static host cannot do, because all of it needs something that receives requests:
+
+- Be followed or notified: following, replies and mentions are delivered to an inbox. Without one, nobody can follow the profile from Mastodon, and replies never reach it.
+- Show up in threads for others: links go from a reply to its parent (`inReplyTo`), but from a parent to its replies only if the parent's server was told about the reply. A static reply is missing from the parent's `replies` collection and from the root server's thread list. Traversodon says so when such a post is opened.
+- Be found by handle: WebFinger answers `/.well-known/webfinger?resource=…` with a JSON content type, which hosts such as GitHub Pages cannot serve.
+
+A small inbox function next to the static files would close most of these gaps.
+
 ## Reachability
 
 After a thread has loaded, **Check reachability** compares four views of it:
@@ -119,4 +131,6 @@ Things this prototype ran into:
   - `PathVariableObjectIterator` keeps at most 16 sub-operations open, and under traversal none of them end until the traversal does. Fixed on the `claude/loving-knuth-bxoft8` branch of comunica/comunica: no cap when the `traverse` flag is set.
   - The planner picks nested-loop joins (their cost model says `blockingItems: 0`), but under traversal each left binding's pass over the right side only ends with the traversal, and later results queue behind it.
   The client avoids both: the path only steers the traversal, and a UNION of plain triple patterns returns each reply's data (`QUERIES.walk`).
+- Concurrent queries over the same document in one `QueryEngine` (5.6.1) lose property path results. Two queries `<doc> as:items/rdf:rest*/rdf:first ?a . ?a as:object ?o` started together return 0 or 1 of 2 results; run one after the other, or on two engines, both return 2. Queries over different documents are unaffected, and so are queries without a path. Concurrent queries also fetch the document about 30 times instead of twice. The client runs queries over the same document one after another (`oneAtATimePerSource` in `src/core/fetcher.js`).
+- The JSON-LD parser rejects `application/json` documents without a context `Link` header ("Missing context link header"), even when the body has an `@context`. Static hosts serve ActivityPub files as `application/json`. The JSON-LD 1.1 API uses such a Link header when present, but does not require it. The client passes `ignoreMissingContextLinkHeader` through `@comunica/actor-rdf-parse-jsonld:parserOptions`.
 - Comunica fetches the ActivityStreams JSON-LD context again for almost every query: 39 times for three threads. From Cloudflare Workers, www.w3.org answers 403, which breaks every query. `src/core/contexts.js` bundles the common contexts and the fetcher serves them locally. A built-in cache for well-known contexts would help every Comunica user on ActivityPub data.

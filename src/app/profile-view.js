@@ -44,13 +44,16 @@ export function profileView(ctx, input) {
       </div>`;
   }
 
-  async function boost(li, item) {
-    const n = await ctx.client.note(item.object, { tag: 'boost', signal });
+  // A boosted post, or an own post that the outbox links to without embedding it.
+  async function linked(li, item) {
+    const n = await ctx.client.note(item.object, { tag: item.boost ? 'boost' : 'outbox', signal });
     if (!n.author) {
       li.innerHTML = unreadableCard(item.object, n.status, self);
       return;
     }
-    const draw = info => { li.innerHTML = statusCard(n, { info, boostedBy: self, replyTo: true }); };
+    const boostedBy = item.boost ? self : undefined;
+    const draw = info => { li.innerHTML = statusCard(n, { info, boostedBy, replyTo: true }); };
+    if (n.author === self.actor) return draw(self);
     draw(null);
     ctx.client.author(n.author).then(info => info && !signal.aborted && draw(info));
   }
@@ -65,13 +68,12 @@ export function profileView(ctx, input) {
     const boosts = [];
     for (const item of pg.items) {
       const li = document.createElement('li');
-      if (item.create) {
-        const n = pg.notes.get(item.object);
-        if (!n) continue;
+      const n = item.create && pg.notes.get(item.object);
+      if (n) {
         li.innerHTML = statusCard(n, { info: n.author === self.actor ? self : null, replyTo: true });
       } else {
-        li.innerHTML = loadingCard(`Fetching a boosted post from ${new URL(item.object).host}\u2026`);
-        boosts.push(boost(li, item).catch(() => { li.innerHTML = unreadableCard(item.object, ctx.client.statusOf(item.object), self); }));
+        li.innerHTML = loadingCard(`Fetching ${item.boost ? 'a boosted post' : 'a post'} from ${new URL(item.object).host}\u2026`);
+        boosts.push(linked(li, item).catch(() => { li.innerHTML = unreadableCard(item.object, ctx.client.statusOf(item.object), self); }));
       }
       list.append(li);
     }

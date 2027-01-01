@@ -1,6 +1,6 @@
 import { QueryEngine as BaseEngine } from '@comunica/query-sparql';
 import { QueryEngine as TraversalEngine } from '@comunica/query-sparql-link-traversal';
-import { createFetcher } from './fetcher.js';
+import { createFetcher, QUERY_CONTEXT, oneAtATimePerSource } from './fetcher.js';
 import { reasonFor } from './reasons.js';
 
 export { reasonFor, REASONS } from './reasons.js';
@@ -55,7 +55,7 @@ export function authorOf(url) {
 }
 
 async function select(engine, query, sources, fetch) {
-  const stream = await engine.queryBindings(query, { sources, fetch, lenient: true });
+  const stream = await engine.queryBindings(query, { ...QUERY_CONTEXT, sources, fetch });
   const rows = await stream.toArray();
   return rows.map(b => Object.fromEntries([...b].map(([k, v]) => [k.value, v.value])));
 }
@@ -84,7 +84,7 @@ export async function walkThread(input, opts = {}) {
     const done = track(label, query);
     let rows = [];
     try {
-      rows = await select(base, query, sources, fetch);
+      rows = await serial(sources.join(' '), () => select(base, query, sources, fetch));
       return rows;
     } finally {
       done(rows.length);
@@ -115,6 +115,7 @@ export async function walkThread(input, opts = {}) {
 
   // 1. Find the thread's root by following inReplyTo upwards.
   const base = new BaseEngine();
+  const serial = oneAtATimePerSource();
   const readPost = async (url, tag) => {
     const [row = {}] = await ask('Read post', QUERIES.post(url), [url], tagged(tag));
     return { status: statusOf(url), ...row };
@@ -173,7 +174,7 @@ export async function walkThread(input, opts = {}) {
     const traversal = new TraversalEngine();
     const walkDone = track('Reply walk (link traversal)', QUERIES.walk(root));
     let rows = 0;
-    const stream = await traversal.queryBindings(QUERIES.walk(root), { sources: [root], fetch: tagged('walk'), lenient: true });
+    const stream = await traversal.queryBindings(QUERIES.walk(root), { ...QUERY_CONTEXT, sources: [root], fetch: tagged('walk') });
     // A reply counts once its inReplyTo arrives; content and published may come just before or after it.
     const pending = new Map();
     const onRow = b => {
