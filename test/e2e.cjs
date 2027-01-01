@@ -102,6 +102,13 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
     assert.equal(await count(page, '.thread .status.missing'), 1, 'only Carol is greyed out');
     await shot(page, 'e2e-thread');
 
+    // A reply read on the way up counts as read.
+    const tab = await newPage();
+    await tab.goto(`${APP}?post=${encodeURIComponent(mock.bob)}`);
+    await tab.waitForSelector('.reach-run', { timeout: 60000 });
+    assert.match(await text(tab, '.walk-stats'), /named 2 replies \(1 request\)\. Comunica read 1 of them/);
+    await tab.close();
+
     // Without the list, Comunica follows the reply links from the start.
     await page.uncheck('.use-list');
     await page.waitForFunction(() => /Comunica found 2 replies by following links/.test(document.querySelector('.walk-stats')?.textContent ?? ''), null, { timeout: 60000 });
