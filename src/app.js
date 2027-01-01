@@ -1,4 +1,4 @@
-import { QUERIES } from './core/xray.js';
+import { QUERIES } from './core/reach.js';
 import { session, signIn, signOut, completeSignIn, instanceOrigin } from './auth.js';
 import { $, esc, CATS, REASON_TEXT } from './ui.js';
 import { EXAMPLES, PROFILES } from './examples.js';
@@ -58,8 +58,8 @@ function updateAuth() {
   $('auth-form').hidden = !!s;
   $('sign-out').hidden = !s;
   $('auth-status').innerHTML = s
-    ? `Signed in on <b>${esc(new URL(s.origin).host)}</b>. The X-ray adds your server\u2019s view of each thread, and your server can fetch replies that need signed requests. Scopes: read statuses and search only.`
-    : 'Sign in to add your server\u2019s view to the X-ray, and let it fetch the replies that need signed requests. Asks only for permission to read statuses and search.';
+    ? `Signed in on <b>${esc(new URL(s.origin).host)}</b>. Reachability checks add your server\u2019s view of each thread, and your server can fetch replies that need signed requests. Scopes: read statuses and search only.`
+    : 'Sign in to add your server\u2019s view to reachability checks, and let it fetch the replies that need signed requests. Asks only for permission to read statuses and search.';
 }
 $('auth-form').onsubmit = async e => {
   e.preventDefault();
@@ -132,7 +132,7 @@ function leave() {
   $('app').hidden = true;
   $('landing').hidden = false;
   document.body.classList.remove('in-app');
-  document.title = 'Thread X-ray';
+  document.title = 'Traversodon';
   scrollTo(0, landingScroll);
 }
 
@@ -170,7 +170,7 @@ function renderHow() {
     ['Profile', Q.actor],
     ['A page of posts', Q.page('https://mastodon.social/users/alice/outbox?page=true')],
     ['Reply walk (link traversal)', QUERIES.walk('https://mastodon.social/users/alice/statuses/1')],
-    ['X-ray: the home server\u2019s list (one page)', QUERIES.contextItems('https://mastodon.social/contexts/1-1')],
+    ['Reachability: the home server\u2019s list (one page)', QUERIES.contextItems('https://mastodon.social/contexts/1-1')],
   ];
   $('queries').innerHTML = qs.map(([title, q], i) => `<div class="q"><header>${title}<button type="button" class="ghost" data-q="${i}">Copy</button></header><pre><code>${esc(q)}</code></pre></div>`).join('');
   $('queries').onclick = e => {

@@ -1,6 +1,8 @@
-# Thread X-ray
+# Traversodon
 
-A read-only fediverse client with no server of its own. It reads profiles, posts, boosts and whole threads straight from each server's public ActivityPub documents, by querying them as RDF with [Comunica](https://comunica.dev/), and it can X-ray a thread to show which servers know which replies.
+From federated to decentralized reading. On Mastodon, your view of a thread is whatever copies your server received. Traversodon is a read-only fediverse client that instead reads profiles, posts, boosts and whole threads from the servers they live on, by querying their public ActivityPub documents as RDF with [Comunica](https://comunica.dev/). A reachability check shows which servers know which replies.
+
+The name combines link traversal with the "-odon" (tooth) ending of mastodon; Traversodon is also a real Triassic animal, a distant mammal relative.
 
 **Live page:** https://rubensworks.github.io/comunica-mastodon-prototype/
 
@@ -25,9 +27,9 @@ Some things the client cannot read anonymously, and it says so on the page:
 
 Boosts are read with one Comunica query per boosted post rather than with link traversal: traversal would also follow the links inside each boosted post (activities, collections), which costs requests without adding anything to the timeline.
 
-## The X-ray
+## Reachability
 
-After a thread's walk ends, **Run the X-ray** compares four views of it:
+After a thread's walk ends, **Check reachability** compares four views of it:
 
 | View | How | Engine |
 | --- | --- | --- |
@@ -68,7 +70,7 @@ The page detects the local proxy automatically. The local proxy runs the same co
 
 Signing in is optional. The page registers an app on your server with the scopes `read:search read:statuses` and uses PKCE. The token stays in your browser's `localStorage`, and signing out revokes it. Your server then:
 
-- adds its own view of the thread to the X-ray;
+- adds its own view of the thread to reachability checks;
 - fetches replies that need signed requests, through `/api/v2/search?resolve=true`. Your server signs those requests, so no keys are ever in the browser.
 
 ## Development
@@ -77,21 +79,21 @@ Signing in is optional. The page registers an app on your server with the scopes
 npm run dev       # Vite dev server on :5173; also run `npm run proxy`
                   # and paste http://localhost:8787/proxy?url= as the proxy URL
 npm test          # core logic against a mock fediverse, and the proxy
-npm run build && npm run e2e   # Playwright: profiles, boosts, threads, X-ray, back and exit, sign-in, no proxy
+npm run build && npm run e2e   # Playwright: profiles, boosts, threads, reachability, back and exit, sign-in, no proxy
 ```
 
 `npm run e2e` takes `XRAY_REAL=1`, which also opens an example thread and profile on the real fediverse, and `SHOTS=<dir>`, which saves screenshots.
 
-`npm run collect` records new threads into `public/data/threads.json`. It samples trending posts, runs the X-ray on one thread at a time with pauses in between, and keeps only thread structure. Servers other than the eight trend sources are renamed to numbered pseudonyms. Usernames, links and post text are never stored.
+`npm run collect` records new threads into `public/data/threads.json`. It samples trending posts, checks the reachability of one thread at a time with pauses in between, and keeps only thread structure. Servers other than the eight trend sources are renamed to numbered pseudonyms. Usernames, links and post text are never stored.
 
 ## Notes for Comunica
 
 Things this prototype ran into:
 
 - In browsers, Comunica cuts its `Accept` header to 128 bytes (`maxAcceptHeaderLengthBrowser`) and ends it with `*/*;q=0.1`. Rails treats any `Accept` header containing `, */*` as a browser and serves HTML, so Mastodon returns its web page instead of ActivityStreams. `src/core/fetcher.js` replaces the header with `application/activity+json` for document requests.
-- In link traversal 0.8.0 with current base packages, the nested path `(as:replies/as:first/as:next*/as:items)+` fails with "operation type nodes", because link traversal's config predates base's `actor-query-operation-nodes`. The X-ray uses the alternative path above. A fix is on the `claude/mastodon-traversal-fixes` branch of comunica-feature-link-traversal.
+- In link traversal 0.8.0 with current base packages, the nested path `(as:replies/as:first/as:next*/as:items)+` fails with "operation type nodes", because link traversal's config predates base's `actor-query-operation-nodes`. The client uses the alternative path above. A fix is on the `claude/mastodon-traversal-fixes` branch of comunica-feature-link-traversal.
 - Two things stopped the original walk query (the path joined with `?reply as:inReplyTo ?parent`) from streaming; it emitted every result only once the traversal had ended:
   - `PathVariableObjectIterator` keeps at most 16 sub-operations open, and under traversal none of them end until the traversal does. Fixed on the `claude/loving-knuth-bxoft8` branch of comunica/comunica: no cap when the `traverse` flag is set.
   - The planner picks nested-loop joins (their cost model says `blockingItems: 0`), but under traversal each left binding's pass over the right side only ends with the traversal, and later results queue behind it.
-  The X-ray avoids both: the path only steers the traversal, and a UNION of plain triple patterns returns each reply's data (`QUERIES.walk`).
+  The client avoids both: the path only steers the traversal, and a UNION of plain triple patterns returns each reply's data (`QUERIES.walk`).
 - Comunica fetches the ActivityStreams JSON-LD context again for almost every query: 39 times for three threads. From Cloudflare Workers, www.w3.org answers 403, which breaks every query. `src/core/contexts.js` bundles the common contexts and the fetcher serves them locally. A built-in cache for well-known contexts would help every Comunica user on ActivityPub data.

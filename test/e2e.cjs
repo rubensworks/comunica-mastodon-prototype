@@ -1,4 +1,4 @@
-// Browser test of the built client against three mock servers: profiles, boosts, threads, the X-ray and sign-in.
+// Browser test of the built client against three mock servers: profiles, boosts, threads, reachability and sign-in.
 // Needs Playwright and a build: npm run build && node test/e2e.cjs
 // Optional: XRAY_REAL=1 also opens a real example thread and profile. SHOTS=<dir> saves screenshots.
 const { spawn } = require('node:child_process');
@@ -81,7 +81,7 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
 
     // Alice's own post opens its thread; replies stream in.
     await page.locator('.timeline .status:not(:has(.boosted)) .content').click();
-    await page.waitForSelector('.xray-run', { timeout: 60000 });
+    await page.waitForSelector('.reach-run', { timeout: 60000 });
     assert.deepEqual(routeOf(page), { post: mock.root });
     assert.ok(await page.isVisible('.back'), 'Back shows once there is somewhere to go back to');
     assert.match(await text(page, '.walk-stats'), /Comunica found 2 replies/);
@@ -92,10 +92,10 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
     assert.equal(await count(page, '.thread .status.focus'), 1, 'the opened post is highlighted');
     assert.match(await text(page, '.thread .status.focus .found'), /^1 found of 2$/, 'direct replies reached against the server\u2019s own count');
 
-    // The X-ray runs only on demand.
-    await page.click('.xray-run');
-    await page.waitForSelector('.xray-result .strats', { timeout: 60000 });
-    assert.match(await text(page, '.xray-result > p'), /The reply walk reached 2 of 3 known replies/);
+    // The reachability check runs only on demand.
+    await page.click('.reach-run');
+    await page.waitForSelector('.reach-result .strats', { timeout: 60000 });
+    assert.match(await text(page, '.reach-result > p'), /The reply walk reached 2 of 3 known replies/);
     assert.equal(await count(page, '.thread .status.missing'), 1, 'Carol is listed but greyed out');
     await shot(page, 'e2e-thread');
 
@@ -103,8 +103,8 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
     await page.locator('.thread .status', { hasText: 'Dan replies' }).locator('.name').click();
     await page.waitForSelector('.profile-head .display-name >> text=Dan');
     await page.goBack();
-    await page.waitForSelector('.xray-result .strats');
-    assert.deepEqual(routeOf(page), { post: mock.root }, 'the thread comes back from history with its X-ray');
+    await page.waitForSelector('.reach-result .strats');
+    assert.deepEqual(routeOf(page), { post: mock.root }, 'the thread comes back from history with its reachability check');
     await page.click('.back');
     await page.waitForSelector('.profile-head .display-name >> text=Alice');
     assert.ok(await page.isHidden('.back'));
@@ -129,7 +129,7 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
     await page.locator('.thread .status.focus .name').click();
     await page.waitForSelector('.profile-head .display-name >> text=Bob');
     await page.goBack();
-    await page.waitForSelector('.xray-run', { timeout: 60000 });
+    await page.waitForSelector('.reach-run', { timeout: 60000 });
     assert.equal(await count(page, '.thread .status'), 3, 'the thread is complete after coming back');
     assert.match(await text(page, '.thread .status.focus'), /Bob replies to Alice/, 'the opened reply stays in focus');
 
@@ -138,10 +138,10 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
     await page.fill('#open-input', mock.bob);
     await page.fill('#instance', mock.A);
     await page.click('#sign-in');
-    await page.waitForSelector('.xray-run', { timeout: 60000 });
+    await page.waitForSelector('.reach-run', { timeout: 60000 });
     assert.deepEqual(routeOf(page), { post: mock.bob }, 'the post opens after the sign-in round trip');
     assert.equal(mock.state.apps, 1, 'app registered once');
-    await page.click('.xray-run');
+    await page.click('.reach-run');
     await page.waitForSelector('#via-home', { timeout: 60000 });
     assert.ok(await page.isVisible('.known >> text=Your server'), 'the home server view shows on each card');
     await page.click('#via-home');
@@ -164,7 +164,7 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
     await bare.click('#proxy-save');
     await bare.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('The client uses'));
     await bare.goto(`${BARE}?post=${encodeURIComponent(mock.root)}`);
-    await bare.waitForSelector('.xray-run', { timeout: 60000 });
+    await bare.waitForSelector('.reach-run', { timeout: 60000 });
     assert.equal(await count(bare, '.thread .status'), 3, 'a saved proxy is used');
 
     if (hostedOrigin) {
@@ -197,7 +197,7 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
       await page.locator('#examples a.example').nth(1).click();
       await page.waitForSelector('.thread-view.live .thread .status:not(.focus)', { timeout: 30000 });
       await shot(page, 'e2e-real-streaming');
-      await page.waitForSelector('.xray-run', { timeout: 180000 });
+      await page.waitForSelector('.reach-run', { timeout: 180000 });
       await page.click('.exit');
       await page.locator('#profiles a.example').nth(1).click();
       await page.waitForSelector('.timeline .boosted', { timeout: 60000 });

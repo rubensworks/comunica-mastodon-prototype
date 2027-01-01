@@ -60,7 +60,7 @@ async function select(engine, query, sources, fetch) {
 }
 
 // Runs every strategy for one thread and classifies each post by who knows about it.
-export async function xray(input, opts = {}) {
+export async function reachability(input, opts = {}) {
   const thread = await walkThread(input, opts);
   return thread.compare();
 }
@@ -216,7 +216,7 @@ export async function walkThread(input, opts = {}) {
     await timed('context', async () => {
       if (!rootInfo.context) return { available: false, reason: rootInfo.status === 200 ? 'Root post has no context collection' : `Root post answered HTTP ${rootInfo.status}` };
       const tag = tagged('context');
-      const [owner] = await ask('X-ray: context owner', QUERIES.contextOwner(rootInfo.context), [rootInfo.context], tag);
+      const [owner] = await ask('Reachability: context owner', QUERIES.contextOwner(rootInfo.context), [rootInfo.context], tag);
       const todo = [rootInfo.context];
       const seen = new Set();
       let count = 0;
@@ -224,12 +224,12 @@ export async function walkThread(input, opts = {}) {
         const doc = todo.shift();
         if (seen.has(doc)) continue;
         seen.add(doc);
-        for (const { item } of await ask('X-ray: server\u2019s list', QUERIES.contextItems(doc), [doc], tag)) {
+        for (const { item } of await ask('Reachability: server\u2019s list', QUERIES.contextItems(doc), [doc], tag)) {
           if (!/^https?:/.test(item)) continue;
           post(item).inContext = true;
           count++;
         }
-        for (const { next } of await ask('X-ray: server\u2019s list', QUERIES.contextNext(doc), [doc], tag)) {
+        for (const { next } of await ask('Reachability: server\u2019s list', QUERIES.contextNext(doc), [doc], tag)) {
           if (/^https?:/.test(next) && !seen.has(next)) todo.push(next);
         }
       }

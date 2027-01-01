@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Thread X-ray</title>
+<title>Traversodon</title>
 <meta name="description" content="A read-only fediverse client that runs on Comunica: it reads each server's ActivityPub documents from your browser and follows links across servers.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -15,13 +15,13 @@
 <header class="band top">
   <div class="wrap">
     <nav class="nav">
-      <a href="./" class="brand" aria-current="page">Thread X-ray</a>
+      <a href="./" class="brand" aria-current="page">Traversodon</a>
       <a href="./findings.html">Findings</a>
       <a href="#how">How it works</a>
       <a href="https://github.com/rubensworks/comunica-mastodon-prototype">Source</a>
     </nav>
-    <h1>A fediverse client with no server of its own</h1>
-    <p class="lede">Open a thread or a profile. <a href="https://comunica.dev/">Comunica</a> reads each server&rsquo;s public ActivityPub documents from your browser, follows the links from server to server, and shows every reply the moment it arrives.</p>
+    <h1>From federated to decentralized reading</h1>
+    <p class="lede">On Mastodon, your view of a thread is whatever copies your server received. Traversodon reads each post from the server it lives on instead: <a href="https://comunica.dev/">Comunica</a> follows the links from server to server in your browser, and shows each reply the moment it arrives.</p>
     <form id="open-form" class="live-form">
       <label for="open-input">Post, profile or @user@server</label>
       <div class="row">
@@ -84,7 +84,7 @@
             <li><b>Threads</b>: Comunica link traversal follows the reply collections from server to server, and each reply appears as soon as its document arrives.</li>
             <li><b>Under the hood</b>: the meter at the top counts every request, and its panel lists them with the queries that made them. Documents are cached for ten minutes, so going back costs nothing.</li>
           </ul>
-          <h3>Four views of one thread</h3>
+          <h3>Reachability: four views of one thread</h3>
           <ul>
             <li><b>Home server's list</b>: the root post's <code>context</code> collection (<a href="https://w3id.org/fep/7888">FEP-7888</a>, <a href="https://w3id.org/fep/f228">FEP-f228</a>). One request, read with Comunica.</li>
             <li><b>Reply walk</b>: Comunica link traversal follows <code>replies</code>, <code>first</code>, <code>next</code> and <code>items</code> across servers, unsigned, like any anonymous client. Each reply is shown as soon as its document arrives, while the traversal goes on.</li>

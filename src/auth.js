@@ -24,7 +24,7 @@ export async function signIn(instance, pendingUrl = '') {
     const res = await fetch(`${origin}/api/v1/apps`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ client_name: 'Comunica thread X-ray', redirect_uris: redirectUri(), scopes: SCOPES, website: redirectUri() }),
+      body: JSON.stringify({ client_name: 'Traversodon', redirect_uris: redirectUri(), scopes: SCOPES, website: redirectUri() }),
     });
     if (!res.ok) throw new Error(`${origin} refused the app registration (HTTP ${res.status})`);
     const { client_id, client_secret } = await res.json();

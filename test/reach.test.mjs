@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startMockFediverse } from './mock-fediverse.mjs';
-import { xray, walkThread } from '../src/core/xray.js';
+import { reachability, walkThread } from '../src/core/reach.js';
 import { anonymize } from '../src/core/anonymize.js';
 
 test('classifies every post of the mock thread', async t => {
   const m = await startMockFediverse();
   t.after(() => m.close());
-  const r = await xray(m.bob, { timeoutMs: 5000 });
+  const r = await reachability(m.bob, { timeoutMs: 5000 });
   const by = Object.fromEntries(r.posts.map(p => [p.url, p]));
 
   assert.equal(r.root, m.root, 'walks up from a reply to the root');
@@ -30,7 +30,7 @@ test('reports the root, then each reply while the walk is still running', async 
   t.after(() => m.close());
   const events = [];
   let phase = '';
-  await xray(m.bob, {
+  await reachability(m.bob, {
     timeoutMs: 5000,
     onPhase: p => { phase = p; },
     onRoot: p => events.push(['root', p.url, phase]),
@@ -63,7 +63,7 @@ test('stops making requests once cancelled', async t => {
   t.after(() => m.close());
   const run = new AbortController();
   let after = 0;
-  const done = xray(m.bob, {
+  const done = reachability(m.bob, {
     timeoutMs: 5000,
     signal: run.signal,
     onReply: () => run.abort(),
@@ -76,7 +76,7 @@ test('stops making requests once cancelled', async t => {
 test('finds the root through the Mastodon API when the start post needs signed requests', async t => {
   const m = await startMockFediverse();
   t.after(() => m.close());
-  const r = await xray(`${m.C}/@carol/3`, { timeoutMs: 5000 });
+  const r = await reachability(`${m.C}/@carol/3`, { timeoutMs: 5000 });
   assert.equal(r.root, m.root);
   assert.equal(r.strategies.walk.count, 2);
   assert.equal(r.strategies['origin-api'].count, 2);
@@ -86,7 +86,7 @@ test('adds the signed-in home server view', async t => {
   const m = await startMockFediverse();
   t.after(() => m.close());
   m.state.tokens.add('tok');
-  const r = await xray(m.root, { timeoutMs: 5000, home: { origin: m.A, token: 'tok' } });
+  const r = await reachability(m.root, { timeoutMs: 5000, home: { origin: m.A, token: 'tok' } });
   assert.equal(r.strategies.home.count, 2);
   assert.equal(r.posts.find(p => p.url === m.dan).inHome, true);
 });
@@ -94,6 +94,6 @@ test('adds the signed-in home server view', async t => {
 test('anonymized output keeps no usernames, links or text', async t => {
   const m = await startMockFediverse();
   t.after(() => m.close());
-  const out = JSON.stringify(anonymize(await xray(m.root, { timeoutMs: 5000 })));
+  const out = JSON.stringify(anonymize(await reachability(m.root, { timeoutMs: 5000 })));
   for (const leak of ['alice', 'bob', 'carol', 'dan', 'statuses', 'replies to']) assert.ok(!out.includes(leak), `leaked ${leak}`);
 });

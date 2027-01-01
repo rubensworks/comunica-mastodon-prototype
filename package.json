@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Thread X-ray: see which fediverse servers know which replies, using Comunica over ActivityPub",
+  "description": "Traversodon: decentralized reading of the fediverse, with Comunica over ActivityPub",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

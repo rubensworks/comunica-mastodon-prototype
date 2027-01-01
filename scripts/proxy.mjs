@@ -50,6 +50,6 @@ createServer(async (req, res) => {
   // An upstream that stalls mid-body must only end this response, not the whole proxy.
   Readable.fromWeb(response.body).on('error', () => res.destroy()).pipe(res);
 }).listen(PORT, '127.0.0.1', () => {
-  console.log(`Thread X-ray proxy on http://localhost:${PORT}/proxy?url=`);
+  console.log(`Traversodon proxy on http://localhost:${PORT}/proxy?url=`);
   console.log(`App (after npm run build): http://localhost:${PORT}/`);
 });

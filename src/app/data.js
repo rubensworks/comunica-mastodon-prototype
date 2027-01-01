@@ -1,7 +1,7 @@
 // Everything the client shows is read here: Comunica queries over ActivityPub documents, through one cached fetcher.
 import { QueryEngine } from '@comunica/query-sparql';
 import { createFetcher } from '../core/fetcher.js';
-import { walkThread } from '../core/xray.js';
+import { walkThread } from '../core/reach.js';
 
 const PREFIX = `PREFIX as: <https://www.w3.org/ns/activitystreams#>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>

@@ -1,4 +1,4 @@
-// Shared by the X-ray page and the findings page.
+// Shared by the thread view and the findings page.
 export const $ = id => document.getElementById(id);
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);

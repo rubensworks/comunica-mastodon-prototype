@@ -7,7 +7,7 @@ import { threadView } from './thread-view.js';
 
 const TAGS = {
   walk: 'Reply walk', root: 'Thread root', post: 'Post', profile: 'Profile', counts: 'Counts', outbox: 'Posts', boost: 'Boosted post',
-  author: 'Author', webfinger: 'WebFinger', 'api-fallback': 'Mastodon API', 'reply-count': 'Reply count (API)', context: 'X-ray', 'origin-api': 'X-ray', home: 'Your server', probe: 'X-ray',
+  author: 'Author', webfinger: 'WebFinger', 'api-fallback': 'Mastodon API', 'reply-count': 'Reply count (API)', context: 'Reachability', 'origin-api': 'Reachability', home: 'Your server', probe: 'Reachability',
 };
 const SPARK_BUCKETS = 30;
 const SPARK_MS = 400;
@@ -18,7 +18,7 @@ export function createApp(el, { getProxy, getSession, onExit }) {
   el.innerHTML = `
   <header class="app-bar">
     <button type="button" class="exit" title="Back to the examples">${ICONS.exit}<span>Exit</span></button>
-    <div class="app-title"><b>Thread X-ray</b><span>A read-only fediverse client running on Comunica</span></div>
+    <div class="app-title"><b>Traversodon</b><span>Decentralized reading of the fediverse, with Comunica</span></div>
     <button type="button" class="meter" aria-expanded="false" aria-controls="activity" title="Show what Comunica is fetching">
       <span class="pulse" aria-hidden="true"></span>
       <span class="m-stat"><b data-m="requests">0</b> requests</span>
@@ -166,7 +166,7 @@ export function createApp(el, { getProxy, getSession, onExit }) {
     view.title = text;
     if (view === current) {
       $q('.col-title').textContent = text;
-      document.title = `${text} \u00b7 Thread X-ray`;
+      document.title = `${text} \u00b7 Traversodon`;
     }
   }
 

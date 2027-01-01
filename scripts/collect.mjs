@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Records anonymized X-ray results for trending threads into public/data/threads.json.
+// Records anonymized reachability results for trending threads into public/data/threads.json.
 // Usage: node scripts/collect.mjs [--limit 40] [--urls file.txt]
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { xray } from '../src/core/xray.js';
+import { reachability } from '../src/core/reach.js';
 import { anonymize, pseudonymizeHosts } from '../src/core/anonymize.js';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc, []));
@@ -64,7 +64,7 @@ const threads = [];
 for (const [i, url] of urls.entries()) {
   const t0 = Date.now();
   try {
-    const result = await xray(url, { userAgent: USER_AGENT, perHost: 2, maxActive: 6, timeoutMs: 15000 });
+    const result = await reachability(url, { userAgent: USER_AGENT, perHost: 2, maxActive: 6, timeoutMs: 15000 });
     threads.push(anonymize(result, { software: await softwareOf(result.rootHost) }));
     const reasons = result.posts.reduce((a, p) => (a[p.reason] = (a[p.reason] ?? 0) + 1, a), {});
     console.error(`${i + 1}/${urls.length} ${result.rootHost} replies=${result.replies} requests=${result.log.length} ${Date.now() - t0}ms ${JSON.stringify(reasons)}`);

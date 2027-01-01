@@ -1,4 +1,4 @@
-// A thread, drawn as Comunica's link traversal finds its replies; the X-ray comparison runs on request.
+// A thread, drawn as Comunica's link traversal finds its replies; the reachability check runs on request.
 import { esc, colsFor, strategyCards, summaryText, hiddenReplies, viaHomeNotice, reasonChip, REASON_TEXT } from '../ui.js';
 import { resolveViaHome } from '../auth.js';
 import { statusCard } from './cards.js';
@@ -39,7 +39,7 @@ export function threadView(ctx, input) {
   el.innerHTML = `<section class="walk-panel">
       <p class="walk-stats" aria-live="polite">Looking for the start of the thread\u2026</p>
       <div class="arrivals" aria-hidden="true" hidden><div class="track"></div><div class="axis"><span>0 s</span><span class="axis-end"></span></div></div>
-      <div class="xray-box"></div>
+      <div class="reach-box"></div>
     </section>
     <ol class="thread" aria-label="Thread"></ol>`;
   const $q = sel => el.querySelector(sel);
@@ -124,7 +124,7 @@ export function threadView(ctx, input) {
     const n = times.length;
     const stats = $q('.walk-stats');
     if (rootStatus != null && rootStatus !== 200) {
-      stats.innerHTML = `The post\u2019s server answered HTTP ${esc(rootStatus)} to an unsigned request, so Comunica can\u2019t read this thread anonymously.${result ? '' : ' The X-ray can still ask the servers\u2019 APIs.'}`;
+      stats.innerHTML = `The post\u2019s server answered HTTP ${esc(rootStatus)} to an unsigned request, so Comunica can\u2019t read this thread anonymously.${result ? '' : ' The reachability check can still ask the servers\u2019 APIs.'}`;
     } else if (walkStart == null) {
       stats.textContent = root ? 'Found the start of the thread. Following its reply links\u2026' : 'Looking for the start of the thread\u2026';
     } else if (walkEnd == null) {
@@ -189,16 +189,16 @@ export function threadView(ctx, input) {
     if (!ac.signal.aborted) frame ||= requestAnimationFrame(paint);
   }
 
-  function xrayButton() {
-    $q('.xray-box').innerHTML = `<div class="xray-cta">
-      <p><b>X-ray this thread.</b> Compare what Comunica found with the lists the servers keep themselves, and see which replies an anonymous client misses, and why.</p>
-      <button type="button" class="xray-run">Run the X-ray</button>
+  function reachButton() {
+    $q('.reach-box').innerHTML = `<div class="reach-cta">
+      <p><b>Reachability.</b> Compare what Comunica reached with the lists the servers keep themselves, and see which replies an anonymous client misses, and why.</p>
+      <button type="button" class="reach-run">Check reachability</button>
     </div>`;
-    $q('.xray-run').onclick = runXray;
+    $q('.reach-run').onclick = runReach;
   }
 
-  async function runXray() {
-    const btn = $q('.xray-run');
+  async function runReach() {
+    const btn = $q('.reach-run');
     btn.disabled = true;
     comparing = true;
     try {
@@ -211,7 +211,7 @@ export function threadView(ctx, input) {
       for (const p of result.posts) upsert(p);
       showSummary();
     } catch (err) {
-      if (!ac.signal.aborted) $q('.xray-box').innerHTML = `<div class="notice"><p>The X-ray failed: ${esc(err.message)}</p></div>`;
+      if (!ac.signal.aborted) $q('.reach-box').innerHTML = `<div class="notice"><p>The reachability check failed: ${esc(err.message)}</p></div>`;
     } finally {
       comparing = false;
     }
@@ -219,7 +219,7 @@ export function threadView(ctx, input) {
 
   function showSummary() {
     const hidden = hiddenReplies(result);
-    $q('.xray-box').innerHTML = `<div class="xray-result"><p>${summaryText(result)}</p>${strategyCards(result)}${viaHomeNotice(result, hidden)}</div>`;
+    $q('.reach-box').innerHTML = `<div class="reach-result"><p>${summaryText(result)}</p>${strategyCards(result)}${viaHomeNotice(result, hidden)}</div>`;
     schedule(true);
     if (!hidden.length) return;
     $q('#via-home').onclick = async () => {
@@ -270,7 +270,7 @@ export function threadView(ctx, input) {
     if (walkStart != null) walkEnd = t.strategies.walk?.ms ?? performance.now() - walkStart;
     walked = true;
     ctx.setTitle(`Thread on ${new URL(t.root).host}`);
-    xrayButton();
+    reachButton();
     schedule(true);
   }, err => {
     if (ac.signal.aborted) return;
