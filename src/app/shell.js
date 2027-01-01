@@ -18,7 +18,7 @@ export function createApp(el, { getProxy, getSession, onExit }) {
   el.innerHTML = `
   <header class="app-bar">
     <button type="button" class="exit" title="Back to the examples">${ICONS.exit}<span>Exit</span></button>
-    <div class="app-title"><b>Traversodon</b><span>Decentralized reading of the fediverse, with Comunica</span></div>
+    <div class="app-title"><b>Traversodon</b><span>Client-driven reading of the fediverse, with Comunica</span></div>
     <button type="button" class="meter" aria-expanded="false" aria-controls="activity" title="Show what Comunica is fetching">
       <span class="pulse" aria-hidden="true"></span>
       <span class="m-stat"><b data-m="requests">0</b> requests</span>

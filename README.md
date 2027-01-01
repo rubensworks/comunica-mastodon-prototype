@@ -1,6 +1,6 @@
 # Traversodon
 
-From federated to decentralized reading. On Mastodon, your view of a thread is whatever copies your server received. Traversodon is a read-only fediverse client that instead reads profiles, posts, boosts and whole threads from the servers they live on, by querying their public ActivityPub documents as RDF with [Comunica](https://comunica.dev/). A reachability check shows which servers know which replies.
+From server-driven to client-driven reading. On Mastodon, your view of a thread is whatever copies your server received. Traversodon is a read-only fediverse client that instead reads profiles, posts, boosts and whole threads from the servers they live on, by querying their public ActivityPub documents as RDF with [Comunica](https://comunica.dev/). A reachability check shows which servers know which replies.
 
 The name combines link traversal with the "-odon" (tooth) ending of mastodon; Traversodon is also a real Triassic animal, a distant mammal relative.
 
