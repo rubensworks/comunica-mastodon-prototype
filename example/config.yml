@@ -1,0 +1,5 @@
+# The domain in your handle, as in @alice@example.org.
+domain: example.org
+# Where the files of this site are served. Other servers store these URLs, so never change them.
+baseUrl: https://www.example.org/ap/
+language: en

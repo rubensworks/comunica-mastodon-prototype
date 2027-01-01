@@ -1,0 +1,4 @@
+name: Bob
+summary: A test account.
+following:
+  - '@alice@example.org'

@@ -1,0 +1,13 @@
+name: Alice
+summary: |
+  Writes about #LinkedData and the fediverse, from a folder of static files.
+icon: avatar.png
+joined: 2027-01-01
+fields:
+  - name: Website
+    value: https://www.example.org/
+  - name: Pronouns
+    value: she/her
+following:
+  - '@bob@example.org'
+  - '@carol@social.example'
