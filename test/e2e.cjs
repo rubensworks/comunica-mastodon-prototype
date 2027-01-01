@@ -28,6 +28,8 @@ const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).scr
 
 (async () => {
   const { startMockFediverse } = await import('./mock-fediverse.mjs');
+  const { HOSTED_PROXY } = await import('../src/config.js');
+  const hostedOrigin = HOSTED_PROXY && new URL(HOSTED_PROXY).origin;
   const mock = await startMockFediverse();
   const proxy = spawn(process.execPath, [path.join(__dirname, '../scripts/proxy.mjs')], { env: { ...process.env, PORT: String(PORT), XRAY_PROXY_ALLOW_LOCAL: '1', XRAY_ALLOWED_ORIGINS: BARE.slice(0, -1) }, stdio: 'ignore' });
   const bareServer = serveDist();
@@ -80,10 +82,11 @@ const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).scr
 
     const bare = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     bare.on('pageerror', e => errors.push(e.message));
+    if (hostedOrigin) await bare.route(`${hostedOrigin}/**`, route => route.abort());
     await bare.goto(BARE);
     await bare.waitForSelector('#mode-note.warn');
     assert.ok(await bare.isChecked('#mode-comunica'), 'Comunica stays the default without a proxy');
-    assert.ok(!(await bare.textContent('#proxy-status')).includes('Could not reach'), 'the implicit localhost probe is not reported');
+    assert.ok(!(await bare.textContent('#proxy-status')).includes(BARE), 'the implicit localhost probe is not reported');
     await shot(bare, 'e2e-no-proxy-home');
     await bare.fill('#post-url', mock.root);
     await bare.click('#run');
@@ -111,6 +114,20 @@ const shot = (page, name, locator) => process.env.SHOTS && (locator ?? page).scr
     await bare.click('#run');
     await bare.waitForSelector('#live-result .post:not(.head)', { timeout: 60000 });
     assert.ok((await bare.textContent('#live-result')).includes('The reply walk reached'), 'Comunica mode runs through a saved proxy');
+
+    if (hostedOrigin) {
+      const hosted = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+      hosted.on('pageerror', e => errors.push(e.message));
+      // Stand-in for the hosted Worker: the local proxy runs the same handler.
+      await hosted.route(`${hostedOrigin}/**`, async route => {
+        const response = await route.fetch({ url: route.request().url().replace(hostedOrigin, APP.slice(0, -1)) });
+        await route.fulfill({ response });
+      });
+      await hosted.goto(`${BARE}?post=${encodeURIComponent(mock.bob)}`);
+      await hosted.waitForSelector('#live-result .post:not(.head)', { timeout: 60000 });
+      assert.ok((await hosted.textContent('#proxy-status')).includes('hosted proxy'), 'the hosted proxy is used by default');
+      assert.ok((await hosted.textContent('#live-result')).includes('The reply walk reached'), 'a shared link runs Comunica mode through the hosted proxy');
+    }
 
     const findings = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     findings.on('pageerror', e => errors.push(e.message));

@@ -33,7 +33,7 @@ function setProxy(url, kind, problem = '') {
   const where = { local: () => 'the local proxy that serves this page', saved: () => `<code>${esc(url)}</code>`, hosted: () => `the hosted proxy at <code>${esc(new URL(url).host)}</code>` }[kind]?.();
   $('proxy-status').innerHTML = url
     ? `Comunica mode uses ${where}. It only forwards public ActivityPub and JSON-LD documents.`
-    : `${problem} No proxy is set up, so Comunica mode can\u2019t run. Mastodon sends no CORS headers on ActivityPub documents, so browsers can\u2019t read them from another site. Run <code>npm start</code> from the <a href="${REPO}">repository</a> and use <code>http://localhost:8787/proxy?url=</code>, or host the proxy in <a href="${REPO}/tree/master/proxy"><code>proxy/</code></a>.`;
+    : `${problem} No proxy is reachable, so Comunica mode can\u2019t run. Mastodon sends no CORS headers on ActivityPub documents, so browsers can\u2019t read them from another site. Run <code>npm start</code> from the <a href="${REPO}">repository</a> and use <code>http://localhost:8787/proxy?url=</code>, or host the proxy in <a href="${REPO}/tree/master/proxy"><code>proxy/</code></a>.`;
   renderMode();
 }
 $('proxy-save').onclick = async () => {
@@ -50,6 +50,7 @@ $('proxy-save').onclick = async () => {
   setProxy(value, 'saved');
 };
 
+const noProxyWhy = () => (HOSTED_PROXY ? 'the hosted proxy can\u2019t be reached right now' : 'none is set up for this page');
 const mode = () => (document.querySelector('input[name=mode]:checked')?.value ?? 'comunica');
 function setMode(value) {
   $(value === 'api' ? 'mode-api' : 'mode-comunica').checked = true;
@@ -62,7 +63,7 @@ function renderMode() {
     ? 'Asks the post\u2019s server for the thread through its Mastodon API. Quick, but it only shows what that one server knows, not how the replies are linked across servers.'
     : proxy || !proxyChecked
       ? 'Comunica reads each server\u2019s ActivityPub documents in your browser and follows the reply links from server to server, like any anonymous client.'
-      : 'Comunica mode needs a proxy, and none is set up for this page. <a href="#proxy-setting">Set up a proxy</a> or switch to <b>Mastodon API only</b>.';
+      : `Comunica mode needs a proxy, and ${noProxyWhy()}. <a href="#proxy-setting">Set up a proxy</a> or switch to <b>Mastodon API only</b>.`;
 }
 document.querySelectorAll('input[name=mode]').forEach(r => { r.onchange = renderMode; });
 
@@ -101,7 +102,7 @@ async function runLive(url) {
   const comunica = mode() === 'comunica';
   if (comunica && !proxy) {
     $('live-progress').hidden = true;
-    $('live-result').innerHTML = `<div class="notice need-proxy"><p><b>Comunica mode needs a proxy.</b> Mastodon servers don’t let browsers read their ActivityPub documents from another site, and no proxy is set up for this page.</p>
+    $('live-result').innerHTML = `<div class="notice need-proxy"><p><b>Comunica mode needs a proxy.</b> Mastodon servers don’t let browsers read their ActivityPub documents from another site, and ${noProxyWhy()}.</p>
       <div class="row"><button type="button" id="use-api">Use the Mastodon API instead</button><a class="ghost-link" href="#proxy-setting">Set up a proxy</a></div></div>`;
     $('use-api').onclick = () => { setMode('api'); start(url); };
     $('live-result').scrollIntoView({ behavior: smooth(), block: 'start' });

@@ -22,6 +22,7 @@ test('classifies every post of the mock thread', async t => {
   assert.equal(by[m.dan].inContext, false, 'the home server never received Dan\'s reply');
   assert.equal(by[m.dan].depth, 2);
   assert.deepEqual(r.posts.map(p => p.url), [m.root, m.bob, m.dan, m.carol], 'depth-first thread order');
+  assert.deepEqual(r.log.filter(e => e.host === 'www.w3.org'), [], 'the ActivityStreams context is bundled, not fetched');
 });
 
 test('finds the root through the Mastodon API when the start post needs signed requests', async t => {

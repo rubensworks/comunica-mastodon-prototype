@@ -2,6 +2,10 @@
 // Mastodon ignore it and serve HTML. Document requests therefore ask for ActivityStreams explicitly.
 export const AP_ACCEPT = 'application/activity+json, application/ld+json;q=0.9';
 
+import { CONTEXTS } from './contexts.js';
+
+const bundledContext = url => CONTEXTS[url.replace(/^http:/, 'https:').replace(/#.*$/, '')];
+
 // Polite fetch wrapper: per-host and global concurrency limits, timeouts, optional proxy, and a request log.
 export function createFetcher({
   fetch: baseFetch = globalThis.fetch.bind(globalThis),
@@ -35,6 +39,8 @@ export function createFetcher({
   function forTag(tag, { direct = false } = {}) {
     return (input, init = {}) => {
       const url = typeof input === 'string' ? input : (input.url ?? String(input));
+      const context = bundledContext(url);
+      if (context) return Promise.resolve(withUrl(new Response(JSON.stringify(context), { headers: { 'content-type': 'application/ld+json' } }), url));
       const host = new URL(url).host;
       return new Promise((resolve, reject) => {
         queue.push({ host, run: async () => {
