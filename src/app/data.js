@@ -41,6 +41,23 @@ export const Q = {
   UNION { <${doc}> as:next ?next } UNION { <${doc}> as:first/as:next ?next }
   UNION { <${doc}> as:totalItems ?total }
 }`,
+  // The members of a collection or page, inline or in an embedded first page, with the actor, types and date of each,
+  // and where the next ones are. An empty orderedItems is rdf:nil, which is no member.
+  items: collection => `${PREFIX}SELECT ?member ?actor ?type ?published ?first ?next ?total WHERE {
+  {
+    { <${collection}> as:items/rdf:rest*/rdf:first ?member } UNION { <${collection}> as:items ?member }
+    UNION { <${collection}> as:first/as:items/rdf:rest*/rdf:first ?member } UNION { <${collection}> as:first/as:items ?member }
+    FILTER(isIRI(?member) && ?member != rdf:nil)
+    OPTIONAL { ?member as:actor ?actor FILTER(isIRI(?actor)) }
+    OPTIONAL { ?member a ?type }
+    OPTIONAL { ?member as:published ?published }
+  }
+  UNION { <${collection}> as:first ?first FILTER(isIRI(?first)) }
+  UNION { <${collection}> as:next ?next } UNION { <${collection}> as:first/as:next ?next }
+  UNION { <${collection}> as:totalItems ?total }
+}`,
+  // The actor of an activity, or the types of the document if it is an actor itself.
+  activityActor: (url, base) => `${PREFIX}SELECT ?actor ?type WHERE { { <${url}> as:actor ?actor FILTER(isIRI(?actor)) } UNION { <${base}> a ?type } }`,
   page: doc => `${PREFIX}SELECT ?activity ?type ?object ?published ?next WHERE {
   {
     { <${doc}> as:items/rdf:rest*/rdf:first ?activity } UNION { <${doc}> as:items ?activity FILTER(isIRI(?activity)) }
@@ -58,8 +75,9 @@ export const Q = {
     OPTIONAL { ?note as:sensitive ?sensitive }
     OPTIONAL { ?note as:inReplyTo ?parent }
     OPTIONAL { ?note as:url ?url FILTER(isIRI(?url)) }
-    OPTIONAL { ?note as:likes ?l . ?l as:totalItems ?likes }
-    OPTIONAL { ?note as:shares ?s . ?s as:totalItems ?shares }
+    OPTIONAL { ?note as:likes ?likesAt OPTIONAL { ?likesAt as:totalItems ?likes } }
+    OPTIONAL { ?note as:shares ?sharesAt OPTIONAL { ?sharesAt as:totalItems ?shares } }
+    OPTIONAL { ?note as:replies ?repliesAt OPTIONAL { ?repliesAt as:totalItems ?replies } }
   } UNION {
     ?note as:attachment ?media . ?media as:url ?src .
     OPTIONAL { ?media as:mediaType ?mediaType }
@@ -70,6 +88,8 @@ export const Q = {
 };
 
 const toRow = b => Object.fromEntries([...b].map(([k, v]) => [k.value, v.value]));
+const AS = 'https://www.w3.org/ns/activitystreams#';
+const ACTOR_TYPES = new Set(['Person', 'Service', 'Application', 'Group', 'Organization'].map(t => AS + t));
 const isIri = v => /^https?:\/\//.test(v ?? '');
 const num = v => (v == null || v === '' ? null : Number(v));
 const hex = buf => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
@@ -249,9 +269,111 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
       n.link ??= r.url;
       n.likes ??= num(r.likes);
       n.shares ??= num(r.shares);
+      if (isIri(r.likesAt)) n.likesAt ??= r.likesAt;
+      if (isIri(r.sharesAt)) n.sharesAt ??= r.sharesAt;
+      if (isIri(r.repliesAt)) n.repliesAt ??= r.repliesAt;
+      if (r.replies != null) n.replyCount ??= { count: num(r.replies), more: false };
+      n.source = doc;
     }
     for (const [k, n] of notes) if (!n.author) notes.delete(k);
     return notes;
+  }
+
+  // Reads a collection page by page from `doc`, which may only embed it, until `stop` says so after a page.
+  // Returns the members in the order read, with their actors, types and dates, the stated total, the HTTP status
+  // of the last document read, and the page that would come next.
+  async function walkCollection(collection, { doc = collection, label, tag, signal, priority, stop = () => false, gate } = {}) {
+    const found = new Map();
+    const visited = new Set();
+    let total = null;
+    let at = collection;
+    let from = doc;
+    while (at) {
+      visited.add(at);
+      const read = () => select(label, Q.items(at), from, { tag, signal, priority })
+        .then(rows => ({ rows, status: statusOf(from) }), error => {
+          if (signal?.aborted) throw error;
+          return { rows: [], status: statusOf(from) };
+        });
+      // Only reads from the network go through the gate, not the document that embeds the collection.
+      const network = from !== doc || doc === collection;
+      const { rows, status, skipped } = gate && network ? await gate(new URL(from).host, read) : await read();
+      // A document that only links to the collection: read the collection itself.
+      if (!rows?.length && from !== at && status === 200) {
+        from = at;
+        continue;
+      }
+      if (skipped || status !== 200) return { status: status ?? null, members: [...found.values()], total, next: null };
+      let next = null;
+      let first = null;
+      for (const r of rows) {
+        if (isIri(r.member)) {
+          const m = found.get(r.member) ?? found.set(r.member, { id: r.member, types: [] }).get(r.member);
+          if (isIri(r.actor)) m.actor ??= r.actor;
+          if (r.type && !m.types.includes(r.type)) m.types.push(r.type);
+          m.published ??= r.published;
+        }
+        if (isIri(r.next)) next = r.next;
+        if (isIri(r.first)) first = r.first;
+        total ??= num(r.total);
+      }
+      const after = next ?? (at === collection ? first : null);
+      const more = after && !visited.has(after) ? after : null;
+      if (!more || stop({ members: found.size, total, pages: visited.size })) {
+        return { status: 200, members: [...found.values()], total, next: more };
+      }
+      at = more;
+      from = more;
+    }
+  }
+
+  // Who liked or boosted a post: the activities in its likes or shares collection, each with its actor when the
+  // collection says, newest first when their dates are known, and the total the server states.
+  async function reactions(url, { signal, max = 200, pages = 10 } = {}) {
+    const got = await walkCollection(url, {
+      label: 'Read likes or boosts', tag: 'reactions', signal,
+      stop: ({ members, pages: read }) => members >= max || read >= pages,
+    });
+    const items = got.members.map(m => ({
+      id: m.id, published: m.published,
+      actor: m.actor ?? (m.types.some(t => ACTOR_TYPES.has(t)) ? m.id : undefined),
+    }));
+    if (items.every(i => i.published)) items.sort((a, b) => String(b.published).localeCompare(String(a.published)));
+    return { status: got.status, total: got.total, items, more: !!got.next };
+  }
+
+  // The actor of a like or boost that its collection only links to; collections that list actors instead are read as such.
+  // A fragment id can name an activity inside its actor's document, as Mastodon's likes do.
+  async function activityActor(url, { signal } = {}) {
+    const base = url.split('#')[0];
+    const rows = await select('Read like or boost', Q.activityActor(url, base), url, { tag: 'reactions', signal, priority: 'low' }).catch(() => []);
+    return rows.find(r => isIri(r.actor))?.actor ?? (rows.some(r => ACTOR_TYPES.has(r.type)) ? base : null);
+  }
+
+  // How many direct replies the server of a post lists: the total its replies collection states, or else its members
+  // as far as `pages` more pages go, starting from the document the post was read from, which often embeds the first.
+  // `more` says that the collection goes on. Mastodon embeds a first page with the replies of the author, continues
+  // them on a second page, which is often empty, and then links to a page of up to 60 replies of others.
+  // A server that refused one such read is not asked again.
+  const replyCounts = new Map();
+  const replyGate = serverGate(1);
+  function replyTotal(n, { signal, pages = 2 } = {}) {
+    if (n.replyCount) return Promise.resolve(n.replyCount);
+    if (!isIri(n.repliesAt)) return Promise.resolve(null);
+    if (!replyCounts.has(n.repliesAt)) {
+      const counted = walkCollection(n.repliesAt, {
+        doc: n.source ?? n.repliesAt, label: 'Count replies', tag: 'replies', signal, priority: 'low', gate: replyGate,
+        stop: ({ total, pages: read }) => total != null || read > pages,
+      }).then(got => {
+        if (got.status !== 200) return null;
+        return got.total != null ? { count: got.total, more: false } : { count: got.members.length, more: !!got.next };
+      });
+      replyCounts.set(n.repliesAt, counted.catch(error => {
+        replyCounts.delete(n.repliesAt);
+        throw error;
+      }));
+    }
+    return replyCounts.get(n.repliesAt);
   }
 
   async function note(url, options = {}) {
@@ -360,5 +482,5 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
 
   const thread = (url, opts) => walkThread(url, { ...opts, fetcher, onQuery });
 
-  return { fetcher, statusOf, routeOf, profile, note, notesIn, author, refusedAuthor, members, outbox, page, reread, thread, api, replyCount };
+  return { fetcher, statusOf, routeOf, profile, note, notesIn, author, refusedAuthor, members, outbox, page, reread, thread, api, replyCount, reactions, activityActor, replyTotal };
 }

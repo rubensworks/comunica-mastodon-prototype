@@ -5,11 +5,12 @@ import { createClient } from './data.js';
 import { homeView } from './home-view.js';
 import { profileView } from './profile-view.js';
 import { threadView } from './thread-view.js';
+import { toggleWho } from './who-list.js';
 
 const TAGS = {
   walk: 'Reply walk', root: 'Thread root', post: 'Post', profile: 'Profile', counts: 'Counts', outbox: 'Posts', boost: 'Boosted post',
   author: 'Author', followed: 'Followed account', following: 'Following list', webfinger: 'WebFinger', listed: 'Listed post', 'api-fallback': 'Mastodon API', 'reply-count': 'Reply count (API)', context: 'Thread list', 'origin-api': 'Reachability', home: 'Your server', probe: 'Reachability',
-  refresh: 'New posts check',
+  refresh: 'New posts check', replies: 'Reply count', reactions: 'Likes and boosts',
 };
 const SPARK_BUCKETS = 30;
 const SPARK_MS = 400;
@@ -244,6 +245,11 @@ export function createApp(el, { getProxy, getSession, onExit }) {
   }
 
   el.addEventListener('click', e => {
+    const who = e.target.closest('button[data-who]');
+    if (who) {
+      toggleWho(client, who);
+      return;
+    }
     const reveal = e.target.closest('.reveal');
     if (reveal) {
       reveal.closest('.cw, .hider')?.classList.toggle('open');

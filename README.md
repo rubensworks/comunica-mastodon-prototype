@@ -17,6 +17,8 @@ What each view reads, all with Comunica through one shared cache:
 | Profile | The actor, its `outbox`, `followers` and `following` collections | Comunica queries; profile fields are `schema:PropertyValue` |
 | Posts | Outbox pages: `Create` activities embed the post, `Announce` (boost) activities only name it | One query per page, plus one query per boosted post on its own server once its card nears the screen |
 | Home | The profile's `following` collection, then each followed actor, its outbox and outbox pages | One query per document; the outboxes are merged in the client |
+| Counts | A post's `replies`, `likes` and `shares` collections | The totals the post embeds; for replies without one, the members of the `replies` collection, once the card nears the screen |
+| Who boosted or favourited | A post's `shares` or `likes` collection, and the actor of each activity in it | On a click on the count: one query per collection page, then each account's actor |
 | Thread | The post and its ancestors, then the root server's thread list if it has one, otherwise every `replies` collection across servers | Comunica for the list and for each listed post on its own server; Comunica link traversal otherwise. Replies show together once the thread has loaded, or 3 s after the first one arrived, each with the time it took. Later ones that would land between replies on screen wait behind a button, and the thread stops waiting for servers that take more than 5 s |
 
 The bar at the top shows what Comunica is doing: requests made, requests in flight, servers contacted, requests per second and a short history. Clicking it opens **Under the hood**, with each Comunica query (and its SPARQL), how often it ran and how many results it gave, plus the latest requests with their status and timing. On wide screens that panel stays open beside the column.
@@ -25,6 +27,10 @@ Some things the client cannot read anonymously, and it says so on the page:
 
 - mastodon.social and a few others answer HTTP 401 to unsigned requests for actor documents. The profile header then comes from the server's Mastodon API (`/api/v1/accounts/lookup`, or `/api/v1/accounts/<id>` for actor URLs such as `/ap/users/<id>` that hold no username), labelled as such; the posts are still read with Comunica.
 - Servers with authorized fetch (infosec.exchange, GoToSocial by default) also refuse outboxes and posts. Boosts of such posts show as unreadable.
+
+Mastodon embeds the totals of a post's `likes` and `shares` collections in the post, but its `replies` collection states no total. It embeds a first page with the replies of the author, continues them on a second page, which is often empty, and then links to a page of up to 60 replies of others. A reply count therefore takes one or two requests per post, which the client makes only once a card nears the screen, and shows as, for example, 120+ when more pages follow. It counts the public replies the server lists. On @TechConnectify@mas.to, the 12 newest posts took 15 requests, and 10 of the counts equalled those of Mastodon's API. Posts that embed the total of their `replies` collection, as Hermit Crab does, need no request.
+
+A click on the boost or favourite count of a post lists the accounts, if the server publishes them. ActivityPub defines the `shares` and `likes` collections as the Announce and Like activities a post received, but Mastodon publishes only their number, and the client says so. Hermit Crab publishes each activity with its actor.
 
 Boosts are read with one Comunica query per boosted post rather than with link traversal: traversal would also follow the links inside each boosted post (activities, collections), which costs requests without adding anything to the timeline. A boosted post is only fetched once its card comes within half a screen of the viewport, or at once if it is among the first 10 posts waiting behind the new posts button of the home timeline.
 

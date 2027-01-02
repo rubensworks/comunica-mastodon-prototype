@@ -178,6 +178,7 @@ export function threadView(ctx, input) {
       published: note?.published ?? p.published,
       content: p.viaHome ? p.homeContent : note?.content ?? p.content ?? p.apiContent ?? p.homeContent,
       cw: note?.cw, sensitive: note?.sensitive, media: note?.media, likes: note?.likes, shares: note?.shares, link: note?.link,
+      likesAt: note?.likesAt, sharesAt: note?.sharesAt,
     };
     const info = e.info ?? (p.author?.startsWith('@') ? { username: p.author.split('@')[1] } : null);
     const at = found(p) ? arrivalOf(p) : null;

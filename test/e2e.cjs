@@ -241,6 +241,27 @@ async function loadHome(page, posts) {
     await short.waitForFunction(() => document.querySelector('.profile-view .timeline > li:last-child')?.textContent.includes('Dan replies to Bob'), null, { timeout: 15000 });
     assert.ok(danAsked(), 'scrolling to it fetches it');
 
+    // A post's counts open the accounts its collections list, or say that the server lists only the number.
+    // The number of replies comes from the replies collection, here from its second page.
+    const who = await newPage();
+    await who.goto(`${APP}?profile=${encodeURIComponent(mock.gina)}`);
+    const newest = who.locator('.profile-view .timeline .status').first();
+    await newest.locator('[data-stat="replies"] b').waitFor({ timeout: 15000 });
+    assert.equal(await newest.locator('[data-stat="replies"] b').textContent(), '1');
+    assert.equal(await newest.locator('[data-who="likes"] b').textContent(), '2');
+    assert.equal(await newest.locator('[data-who="shares"] b').textContent(), '3');
+    await newest.locator('[data-who="likes"]').click();
+    await who.waitForFunction(() => [...document.querySelectorAll('.who-list li .who-name')].map(e => e.textContent).sort().join() === 'Bob,Dan', null, { timeout: 15000 });
+    assert.deepEqual((await newest.locator('.who-list .acct').allTextContents()).map(a => a.split('@')[1]).sort(), ['bob', 'dan'], 'the accounts, named from their actors');
+    assert.equal(await newest.locator('[data-who="likes"]').getAttribute('aria-expanded'), 'true');
+    assert.deepEqual(routeOf(who), { profile: mock.gina }, 'a click on a count does not open the thread');
+    await newest.locator('[data-who="shares"]').click();
+    await who.waitForFunction(() => /publishes only the number of boosts/.test(document.querySelector('.who-list').textContent), null, { timeout: 15000 });
+    await newest.locator('[data-who="shares"]').click();
+    assert.ok(await newest.locator('.who-list').isHidden(), 'a second click closes the list');
+    await shot(who, 'e2e-who');
+    await who.close();
+
     // A home timeline shows 10 posts, and more once the end of the list comes near.
     await short.goto(`${APP}?home=${encodeURIComponent(mock.gina)}`);
     await short.waitForFunction(() => document.querySelectorAll('.home-view .timeline > li').length === 10 && !document.querySelector('.home-view .more').hidden, null, { timeout: 30000 });

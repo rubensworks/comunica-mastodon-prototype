@@ -114,8 +114,12 @@ function media(list, sensitive) {
 
 // One post. `n` is what Comunica read about it; `info` is its author's profile, when known.
 // `replies` counts what is shown; `found` and `counted` compare what Comunica reached with the server's own count.
-function replyStat(replies, found, counted, server) {
-  if (counted == null || (!counted && !found)) return `<span title="Replies">${ICONS.reply}${replies ? `<b>${count(replies)}</b>` : ''}</span>`;
+// `listed` is what the replies collection of the post counts instead, where `more` says that it goes on.
+export function replyStat(replies, found, counted, server, listed) {
+  if (counted == null || (!counted && !found)) {
+    const title = listed ? `${server} lists ${listed.more ? 'at least ' : ''}${listed.count} direct repl${listed.count === 1 && !listed.more ? 'y' : 'ies'}` : 'Replies';
+    return `<span title="${esc(title)}" data-stat="replies">${ICONS.reply}${replies ? `<b>${count(replies)}${listed?.more ? '+' : ''}</b>` : ''}</span>`;
+  }
   const title = `Comunica found ${found} direct repl${found === 1 ? 'y' : 'ies'} by following links. ${server}\u2019s Mastodon API counts ${counted}.`;
   const rest = found > counted ? `found, ${esc(server)} counts ${count(counted)}` : `found of ${count(counted)}`;
   return `<span class="found" title="${esc(title)}">${ICONS.reply}<b>${count(found)}</b> ${rest}</span>`;
@@ -130,12 +134,16 @@ export function statusCard(n, { info, focus = false, boostedBy, missing, extra =
     : `${text ? `<div class="content">${text}</div>` : ''}${media(n.media, n.sensitive)}`;
   const link = n.link ?? n.url;
   const host = (() => { try { return new URL(link).host; } catch { return ''; } })();
+  const server = (() => { try { return new URL(n.url).host; } catch { return 'The server'; } })();
+  // Each count opens the accounts its collection lists, read only then.
+  const whoStat = (kind, icon, title, total, at) => `<button type="button" class="stat" data-who="${kind}"${at ? ` data-at="${esc(at)}"` : ''} title="${title}" aria-expanded="false">${icon}<b>${count(total)}</b></button>`;
   const stats = `<footer class="actions">
-    ${replyStat(replies, found, counted, (() => { try { return new URL(n.url).host; } catch { return 'The server'; } })())}
-    <span title="Boosts">${ICONS.boost}<b>${count(n.shares)}</b></span>
-    <span title="Favourites">${ICONS.fav}<b>${count(n.likes)}</b></span>
+    ${replyStat(replies ?? n.replyCount?.count, found, counted, server, replies == null ? n.replyCount : null)}
+    ${whoStat('shares', ICONS.boost, 'Boosts: who boosted this', n.shares, n.sharesAt)}
+    ${whoStat('likes', ICONS.fav, 'Favourites: who favourited this', n.likes, n.likesAt)}
     <a class="origin" href="${esc(link)}" target="_blank" rel="noopener">${ICONS.external}<span>${esc(host)}</span></a>
-  </footer>`;
+  </footer>
+  <div class="who-list" hidden></div>`;
   const time = focus
     ? `<p class="when"><time datetime="${esc(n.published)}">${esc(fullTime(n.published))}</time></p>`
     : '';

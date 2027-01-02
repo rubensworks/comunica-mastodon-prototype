@@ -31,7 +31,18 @@ export async function startMockFediverse() {
     replies: { id: `${id}/replies`, type: 'Collection', first: { type: 'CollectionPage', partOf: `${id}/replies`, next: `${id}/replies?page=2`, items: [] } },
   });
   const page = (id, items) => ({ '@context': AS, id: `${id}/replies?page=2`, type: 'CollectionPage', partOf: `${id}/replies`, items });
+  // Gina's newest post lists who liked it, as Hermit Crab does, but only the number of boosts, as Mastodon does.
+  const ginaPost = `${gina}/statuses/30`;
+  const ginaCounts = {
+    likes: { id: `${ginaPost}/likes`, type: 'OrderedCollection', totalItems: 2 },
+    shares: { id: `${ginaPost}/shares`, type: 'Collection', totalItems: 3 },
+    replies: { id: `${ginaPost}/replies`, type: 'Collection', first: { type: 'CollectionPage', partOf: `${ginaPost}/replies`, next: `${ginaPost}/replies?page=2`, items: [] } },
+  };
+  const like = user => ({ id: `${B}/users/${user}#likes/30`, type: 'Like', actor: `${B}/users/${user}`, object: ginaPost });
   const docs = {
+    [`${ginaPost}/likes`]: { '@context': AS, ...ginaCounts.likes, orderedItems: [like('dan'), like('bob')] },
+    [`${ginaPost}/shares`]: { '@context': AS, ...ginaCounts.shares },
+    [`${ginaPost}/replies?page=2`]: page(ginaPost, [dan]),
     [root]: note(root, null, 'Root post by Alice'),
     [`${root}/replies`]: { '@context': AS, ...note(root, null, '').replies },
     [`${root}/replies?page=2`]: page(root, [bob, carol]),
@@ -51,7 +62,7 @@ export async function startMockFediverse() {
       '@context': AS, id: `${gina}/outbox?page=true`, type: 'OrderedCollectionPage', partOf: `${gina}/outbox`,
       orderedItems: [
         ...Array.from({ length: 10 }, (_, i) => {
-          const post = { id: `${gina}/statuses/${30 - i}`, type: 'Note', attributedTo: gina, content: `<p>Gina's post number ${10 - i}.</p>`, published: `2026-12-20T${19 - i}:00:00Z` };
+          const post = { id: `${gina}/statuses/${30 - i}`, type: 'Note', attributedTo: gina, content: `<p>Gina's post number ${10 - i}.</p>`, published: `2026-12-20T${19 - i}:00:00Z`, ...i ? {} : ginaCounts };
           return { id: `${post.id}/activity`, type: 'Create', actor: gina, published: post.published, object: post };
         }),
         { id: `${gina}/statuses/20/activity`, type: 'Announce', actor: gina, published: '2026-12-20T09:00:00Z', object: dan },

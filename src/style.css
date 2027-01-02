@@ -243,6 +243,17 @@ label { display: block; font-size: 14px; font-weight: 500; margin: 8px 0 4px; }
 .actions { display: flex; gap: 22px; align-items: center; margin-top: 10px; color: var(--muted); font-size: 14px; }
 .actions span { display: inline-flex; align-items: center; gap: 5px; }
 .actions b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.actions .stat { display: inline-flex; align-items: center; gap: 5px; min-height: 0; padding: 4px 6px; margin: -4px -6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; }
+.actions .stat:hover, .actions .stat[aria-expanded="true"] { color: var(--ink); background: var(--alt); }
+.who-list { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 14px; }
+.who-list p { margin: 0 0 8px; }
+.who-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.who-list li a { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink); text-decoration: none; }
+.who-list li a:hover .who-name { text-decoration: underline; }
+.who-list .avatar { width: 28px; height: 28px; border-radius: 6px; font-size: 11px; }
+.who-list .who-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-list .acct { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-list .more-who { margin-top: 8px; min-height: 34px; font-size: 13px; }
 .actions .origin { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; color: var(--muted); text-decoration: none; font-size: 13px; min-width: 0; }
 .actions .origin span { display: block; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .actions .origin:hover { color: var(--ink); }
