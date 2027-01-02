@@ -2,6 +2,7 @@
 import { esc } from '../ui.js';
 import { createTimeline } from '../core/timeline.js';
 import { serverGate } from '../core/server-gate.js';
+import { accountMemory, keptInfo } from '../core/account-memory.js';
 import { handle, navLink } from './cards.js';
 import { outboxItem } from './outbox-item.js';
 
@@ -9,6 +10,10 @@ const PAGE = 10;
 const MAX_PAGES = 50;
 const MAX_EMPTY_PAGES = 3;
 const REFUSED = new Set([401, 403]);
+// Answers that say something lasting about an account, so a later visit need not ask again.
+const KEPT = new Set([401, 403, 404, 410]);
+// A first page whose link holds a position would go stale, so only its outbox is remembered.
+const CURSOR = /[?&](?:max_id|min_id|since_id|until|cursor|before|after)=/;
 const hostOf = url => new URL(url).host;
 const why = status => (status === 401 || status === 403 ? 'only answers signed requests'
   : status === 404 || status === 410 ? 'is gone' : status ? `answered HTTP ${status}` : 'did not answer');
@@ -40,6 +45,11 @@ export function homeView(ctx, input) {
   let target = PAGE;
   let filling = null;
   let loading = true;
+  let storage = null;
+  try {
+    storage = globalThis.localStorage;
+  } catch {}
+  const memory = accountMemory(storage);
 
   ctx.setTitle('Home');
 
@@ -60,9 +70,10 @@ export function homeView(ctx, input) {
     box.querySelector('ul').innerHTML = failed.map(f => `<li>${navLink('profile', f.actor, esc(handle(f.actor, infos.get(f.actor))))} ${esc(f.why)}</li>`).join('');
   }
 
-  function fail(actor, reason) {
+  function fail(actor, reason, keep = false) {
     failed.push({ actor, why: reason });
     timeline.add(actor, [], false);
+    if (keep) memory.set(actor, { why: reason, info: keptInfo(infos.get(actor)) });
   }
 
   // The newest final posts in timeline order. A late outbox inserts posts and pushes the oldest off the end,
@@ -91,11 +102,16 @@ export function homeView(ctx, input) {
     grow();
   }
 
-  async function readPage(actor, url, priority) {
+  // Whether the page could be read. A remembered first page that fails is not a failure of the account yet.
+  async function readPage(actor, url, priority, { remembered = false } = {}) {
     const seen = pagesRead.get(actor) ?? pagesRead.set(actor, new Set()).get(actor);
     seen.add(url);
     const pg = await ctx.client.page(url, { signal, priority });
-    if (pg.status !== 200 && seen.size === 1) return fail(actor, why(pg.status));
+    if (pg.status !== 200 && seen.size === 1) {
+      if (remembered) pagesRead.delete(actor);
+      else fail(actor, why(pg.status), KEPT.has(pg.status));
+      return false;
+    }
     const items = pg.items.map(i => {
       const note = i.create ? pg.notes.get(i.object) : undefined;
       return { ...i, published: i.published ?? note?.published, note };
@@ -105,6 +121,7 @@ export function homeView(ctx, input) {
     const more = pg.next && !seen.has(pg.next) && seen.size < MAX_PAGES && empty < MAX_EMPTY_PAGES ? pg.next : null;
     next.set(actor, more);
     timeline.add(actor, items, !!more);
+    return true;
   }
 
   // A server that refuses unsigned requests for one actor refuses them for all; for outboxes, only after two refusals,
@@ -123,15 +140,27 @@ export function homeView(ctx, input) {
   }
 
   // Accounts are read at low priority, so that the pages that fill the visible timeline come first.
+  // An account remembered from an earlier visit goes straight to its first page, or to its outbox.
   async function readAccount(actor) {
     try {
-      const { info, status } = await actorInfo(actor);
-      if (!info) return fail(actor, why(status));
+      const known = memory.get(actor);
+      if (known?.why) {
+        if (known.info) infos.set(actor, known.info);
+        return fail(actor, known.why);
+      }
+      if (known?.first) {
+        infos.set(actor, actor === me.actor ? me : known.info);
+        if (await readPage(actor, known.first, 'low', { remembered: true })) return;
+        memory.forget(actor);
+        infos.delete(actor);
+      }
+      const { info, status } = known?.info && !known.first && actor !== me.actor ? { info: known.info } : await actorInfo(actor);
+      if (!info) return fail(actor, why(status), KEPT.has(status));
       infos.set(actor, info);
-      if (!info.outbox) return fail(actor, 'lists no posts');
+      if (!info.outbox) return fail(actor, 'lists no posts', true);
       const ob = await outboxGate(hostOf(info.outbox), () => ctx.client.outbox(info.outbox, { signal, priority: 'low' }));
-      if (ob.status !== 200) return fail(actor, why(ob.status));
-      await readPage(actor, ob.first, 'low');
+      if (ob.status !== 200) return fail(actor, why(ob.status), KEPT.has(ob.status));
+      if (await readPage(actor, ob.first, 'low')) memory.set(actor, { info: keptInfo(info), first: CURSOR.test(ob.first) ? null : ob.first });
     } catch {
       if (!signal.aborted) fail(actor, why(ctx.client.statusOf(actor)));
     } finally {
@@ -220,6 +249,7 @@ export function homeView(ctx, input) {
       progress();
       await Promise.all(reads);
     }
+    memory.flush();
     await filling;
     loading = false;
   })().catch(err => {
@@ -230,6 +260,9 @@ export function homeView(ctx, input) {
   return {
     el,
     done: () => !loading,
-    dispose: () => ac.abort(),
+    dispose: () => {
+      memory.flush();
+      ac.abort();
+    },
   };
 }

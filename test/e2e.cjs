@@ -127,6 +127,20 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
     assert.deepEqual(routeOf(home), { home: ruben }, 'a profile links to its home timeline');
     await home.goto(APP);
     assert.equal(await home.inputValue('#home-input'), ruben, 'the profile is remembered');
+
+    // A later visit goes straight to each remembered account's first outbox page.
+    const again = home;
+    const sentAgain = [];
+    again.on('request', r => sentAgain.push(decodeURIComponent(r.url())));
+    await again.goto(`${APP}?home=${encodeURIComponent(ruben)}`);
+    await again.waitForFunction(() => document.querySelectorAll('.home-view .timeline .status').length === 9 && document.querySelector('.home-view .more').hidden
+      && !document.querySelector('.home-view .timeline .loading'), null, { timeout: 30000 });
+    assert.equal(await text(again, '.home-status'), 'Posts of Ruben and 4 of the 5 accounts they follow, from 4 servers.');
+    assert.deepEqual(await again.$$eval('.home-view .timeline .status .content', els => els.map(e => e.textContent.trim())), posts.map(p => p[1]), 'the same timeline');
+    const askedAgain = u => sentAgain.some(s => s.endsWith(u));
+    assert.ok(!askedAgain(`${mock.S}/ap/eve`) && !askedAgain(`${mock.S}/ap/eve/outbox`), 'no actor or outbox for a remembered account');
+    assert.ok(askedAgain(`${mock.S}/ap/eve/outbox/page/1`), 'only its first page');
+    assert.ok(!sentAgain.some(s => s.includes('carol')), 'and nothing for an account that was refused');
     await home.close();
 
     // On a short screen, a boosted post below the fold is only fetched once its card nears the viewport.

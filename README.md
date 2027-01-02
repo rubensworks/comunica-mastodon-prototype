@@ -34,7 +34,9 @@ Enter a profile link or `@user@server` under **Read your home timeline** on the 
 
 A post only shows once no outbox can still hold a newer unread post. The outbox whose oldest read post is the newest sets that horizon, and the client reads its next page until 10 posts are final. Scrolling near the end of the list shows 10 more, as does **Show older posts**. An outbox that arrives late inserts its posts in place and pushes the oldest off the end, so posts do not vanish from the middle of the list. Accounts start as soon as their page of the following list arrives, at low priority, so the pages that fill the visible timeline go first.
 
-Measured on 2027-01-01 through the local proxy:
+The client remembers for a day, on this device only, what it learned about each followed account: its name and avatar and its first outbox page, or why it could not be read. A later visit reads the following list, then goes straight to each remembered first page, so it needs about one request per account instead of three. Within a visit, once a server refuses unsigned requests for one actor, the other accounts there come from its Mastodon API; after two refused outboxes and none read on a server, its other accounts are listed as unreadable without asking.
+
+Measured on 2027-01-01 through the local proxy, before the request savings above:
 
 | Profile | Follows | First posts | All accounts read | Requests | Readable |
 | --- | --- | --- | --- | --- | --- |
