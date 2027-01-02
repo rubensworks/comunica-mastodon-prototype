@@ -208,10 +208,11 @@ export function discoverView(ctx, input) {
     const rest = r.via.length - names.length;
     return `Followed by ${names.join(rest ? ', ' : ' and ')}${rest ? ` and ${plural(rest, 'other')}` : ''}`;
   };
-  // Without `info`, before the account itself is read, it shows by its handle.
+  // Without `info`, before the account itself is read, it shows by its handle, or its server when its link has none.
+  const nameOf = r => r.info?.name || r.info?.username || (handle(r.actor, r.info).startsWith('@') ? handle(r.actor, r.info) : `An account on ${handle(r.actor, r.info)}`);
   const accountItems = rows => rows.map(r => `<li class="account">
       ${navLink('profile', r.actor, avatar(r.actor, r.info), 'avatar-link')}
-      <div><p class="who">${navLink('profile', r.actor, esc(r.info?.name || r.info?.username || handle(r.actor, r.info)), 'name')} <span class="acct">${esc(handle(r.actor, r.info))}</span></p>
+      <div><p class="who">${navLink('profile', r.actor, esc(nameOf(r)), 'name')} <span class="acct">${esc(handle(r.actor, r.info))}</span></p>
       <p class="via muted">${via(r)}</p></div></li>`).join('');
   // The ranking so far, while lists are still read; accounts that opted out are only left out at the end.
   const previewAccounts = every(() => {
