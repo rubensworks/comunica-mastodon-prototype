@@ -252,7 +252,7 @@ async function loadHome(page, posts) {
 
     // Alice's own post opens its thread, read from her server's thread list by default.
     await page.locator('.timeline .status:not(:has(.boosted)) .content').click();
-    await page.waitForSelector('.reach-run', { timeout: 60000 });
+    await page.waitForSelector('.reach-run:enabled', { timeout: 60000 });
     assert.deepEqual(routeOf(page), { post: mock.root });
     assert.ok(await page.isVisible('.back'), 'Back shows once there is somewhere to go back to');
     assert.ok(await page.isChecked('.use-list'), 'the thread list is used by default');
@@ -276,9 +276,23 @@ async function loadHome(page, posts) {
     // A reply read on the way up counts as read.
     const tab = await newPage();
     await tab.goto(`${APP}?post=${encodeURIComponent(mock.bob)}`);
-    await tab.waitForSelector('.reach-run', { timeout: 60000 });
+    await tab.waitForSelector('.reach-run:enabled', { timeout: 60000 });
     assert.match(await text(tab, '.walk-stats'), /named 2 replies \(1 request\)\. Comunica read 1 of them/);
     await tab.close();
+
+    // The status above the thread keeps its height while the thread loads, so the root stays where it was first shown.
+    const still = await newPage();
+    mock.state.delays.set(mock.bob, 1500);
+    await still.goto(`${APP}?post=${encodeURIComponent(mock.root)}`);
+    await still.waitForSelector('.thread .status');
+    assert.ok(await still.isDisabled('.reach-run'), 'the reachability check waits for the thread');
+    const rootTop = () => still.$eval('.thread .status', e => e.getBoundingClientRect().top);
+    await still.waitForTimeout(400);
+    const firstTop = await rootTop();
+    await still.waitForSelector('.reach-run:enabled', { timeout: 60000 });
+    assert.equal(await rootTop(), firstTop, 'the root did not move');
+    mock.state.delays.delete(mock.bob);
+    await still.close();
 
     // Without the list, Comunica follows the reply links from the start.
     await page.uncheck('.use-list');
@@ -323,7 +337,7 @@ async function loadHome(page, posts) {
     await page.locator('.thread .status.focus .name').click();
     await page.waitForSelector('.profile-head .display-name >> text=Bob');
     await page.goBack();
-    await page.waitForSelector('.reach-run', { timeout: 60000 });
+    await page.waitForSelector('.reach-run:enabled', { timeout: 60000 });
     assert.equal(await count(page, '.thread .status'), 3, 'the thread is complete after coming back');
     assert.match(await text(page, '.thread .status.focus'), /Bob replies to Alice/, 'the opened reply stays in focus');
 
@@ -345,7 +359,7 @@ async function loadHome(page, posts) {
     assert.deepEqual(await low.$$eval('.thread .status .content', els => els.map(e => e.textContent.split(' ')[0])), ['Root', 'Erin', 'Bob'], 'the late reply went above it');
     // Opened at a reply that its server only shows to signed requests, the view still shows it in focus, from that server's API.
     await low.goto(`${APP}?post=${encodeURIComponent(`${mock.C}/@carol/3`)}`);
-    await low.waitForSelector('.reach-run', { timeout: 60000 });
+    await low.waitForSelector('.reach-run:enabled', { timeout: 60000 });
     assert.match(await text(low, '.thread .status.focus'), /Carol replies to Alice/);
     await low.close();
     mock.docs[mock.ctx].first.items = listed;
@@ -357,7 +371,7 @@ async function loadHome(page, posts) {
     await page.fill('#open-input', mock.bob);
     await page.fill('#instance', mock.A);
     await page.click('#sign-in');
-    await page.waitForSelector('.reach-run', { timeout: 60000 });
+    await page.waitForSelector('.reach-run:enabled', { timeout: 60000 });
     assert.deepEqual(routeOf(page), { post: mock.bob }, 'the post opens after the sign-in round trip');
     assert.equal(mock.state.apps, 1, 'app registered once');
     await page.click('.reach-run');
@@ -383,7 +397,7 @@ async function loadHome(page, posts) {
     await bare.click('#proxy-save');
     await bare.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('The client uses'));
     await bare.goto(`${BARE}?post=${encodeURIComponent(mock.root)}`);
-    await bare.waitForSelector('.reach-run', { timeout: 60000 });
+    await bare.waitForSelector('.reach-run:enabled', { timeout: 60000 });
     assert.equal(await count(bare, '.thread .status'), 3, 'a saved proxy is used');
 
     if (hostedOrigin) {
@@ -416,7 +430,7 @@ async function loadHome(page, posts) {
       await page.locator('#examples a.example').nth(1).click();
       await page.waitForSelector('.thread-view.live .thread .status:not(.focus)', { timeout: 30000 });
       await shot(page, 'e2e-real-streaming');
-      await page.waitForSelector('.reach-run', { timeout: 180000 });
+      await page.waitForSelector('.reach-run:enabled', { timeout: 180000 });
       await page.click('.exit');
       await page.locator('#profiles a.example').nth(1).click();
       await page.waitForSelector('.timeline .boosted', { timeout: 60000 });

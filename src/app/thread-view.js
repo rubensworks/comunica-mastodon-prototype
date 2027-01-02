@@ -38,15 +38,23 @@ function threadOrder(entries, root, found) {
   return out;
 }
 
+// Shown from the start, so that the panel keeps its height when the thread has loaded.
+const REACH_CTA = `<div class="reach-cta">
+      <p><b>Reachability.</b> Compare what Comunica reached with the lists the servers keep themselves, and see which replies an anonymous client misses, and why.</p>
+      <button type="button" class="reach-run" disabled>Check reachability</button>
+    </div>`;
+
 export function threadView(ctx, input) {
   const el = document.createElement('div');
   el.className = 'view thread-view';
   el.innerHTML = `<section class="walk-panel">
       <p class="walk-stats" aria-live="polite">Looking for the start of the thread\u2026</p>
-      <div class="arrivals" aria-hidden="true" hidden><div class="track"></div><div class="axis"><span>0 s</span><span class="axis-end"></span></div></div>
-      <label class="list-setting"><input type="checkbox" class="use-list"> Start from the server\u2019s own thread list when it has one <span>Off: Comunica always follows the reply links itself.</span></label>
-      <div class="reach-box"></div>
+      <div class="arrivals" aria-hidden="true"><div class="track"></div><div class="axis"><span>0 s</span><span class="axis-end"></span></div></div>
     </section>
+    <div class="walk-more">
+      <label class="list-setting"><input type="checkbox" class="use-list"> Start from the server\u2019s own thread list when it has one <span>Off: Comunica always follows the reply links itself.</span></label>
+      <div class="reach-box">${REACH_CTA}</div>
+    </div>
     <ol class="thread" aria-label="Thread"></ol>`;
   const $q = sel => el.querySelector(sel);
   const list = $q('.thread');
@@ -172,8 +180,8 @@ export function threadView(ctx, input) {
         : `Comunica found no replies by following links (${sec(walkEnd)}).`);
     }
     const track = $q('.arrivals');
-    track.hidden = walkStart == null;
-    if (!track.hidden) {
+    track.hidden = rootStatus != null && rootStatus !== 200;
+    if (walkStart != null) {
       const span = Math.max(elapsed(), 1000);
       $q('.track').innerHTML = `${times.map(t => `<i style="left:${(100 * t) / span}%"></i>`).join('')}${walkEnd == null ? '' : '<b style="left:100%"></b>'}`;
       $q('.axis-end').textContent = walkEnd == null ? sec(span) : `done ${sec(walkEnd)}`;
@@ -244,11 +252,9 @@ export function threadView(ctx, input) {
   }
 
   function reachButton() {
-    $q('.reach-box').innerHTML = `<div class="reach-cta">
-      <p><b>Reachability.</b> Compare what Comunica reached with the lists the servers keep themselves, and see which replies an anonymous client misses, and why.</p>
-      <button type="button" class="reach-run">Check reachability</button>
-    </div>`;
-    $q('.reach-run').onclick = runReach;
+    const btn = $q('.reach-run');
+    btn.disabled = false;
+    btn.onclick = runReach;
   }
 
   async function runReach() {
@@ -330,12 +336,16 @@ export function threadView(ctx, input) {
     if (walkStart != null) walkEnd = mode === 'list' ? (t.strategies.context?.ms ?? 0) + (t.strategies.listed?.ms ?? 0) : t.strategies.walk?.ms ?? performance.now() - walkStart;
     walked = true;
     ctx.setTitle(`Thread on ${new URL(t.root).host}`);
-    steady(reachButton);
+    reachButton();
     schedule(true);
   }, err => {
     if (ac.signal.aborted) return;
     walked = true;
-    $q('.walk-stats').innerHTML = `Could not read this thread: ${esc(err.message)}`;
+    steady(() => {
+      $q('.walk-stats').innerHTML = `Could not read this thread: ${esc(err.message)}`;
+      $q('.reach-box').replaceChildren();
+      $q('.arrivals').hidden = true;
+    });
   });
 
   return {
