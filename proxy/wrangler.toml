@@ -3,5 +3,5 @@ main = "worker.js"
 compatibility_date = "2025-01-01"
 
 [vars]
-ALLOWED_ORIGINS = "https://rubensworks.github.io,http://localhost:8787,http://localhost:5173,http://localhost:4173"
+ALLOWED_ORIGINS = "https://traversodon.rubensworks.net,https://rubensworks.github.io,http://localhost:8787,http://localhost:5173,http://localhost:4173"
 USER_AGENT = "comunica-mastodon-prototype/0.1 (hosted proxy)"

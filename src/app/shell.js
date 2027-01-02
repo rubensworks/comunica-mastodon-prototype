@@ -7,6 +7,7 @@ import { homeView } from './home-view.js';
 import { profileView } from './profile-view.js';
 import { threadView } from './thread-view.js';
 import { toggleWho } from './who-list.js';
+import { ownAction } from './own-posts.js';
 import { createTrace } from '../core/trace.js';
 
 const TAGS = {
@@ -21,7 +22,7 @@ const SPARK_MS = 400;
 const MAX_ROWS = 200;
 const KEEP_VIEWS = 15;
 
-export function createApp(el, { getProxy, getProxySigns = () => false, getSession, getMe = () => null, onExit, onShow = () => {}, follows }) {
+export function createApp(el, { getProxy, getProxySigns = () => false, getSession, getMe = () => null, onExit, onShow = () => {}, follows, poster = null }) {
   el.innerHTML = `
   <header class="app-bar">
     <button type="button" class="exit" title="Back to the examples">${ICONS.exit}<span>Exit</span></button>
@@ -238,7 +239,7 @@ export function createApp(el, { getProxy, getProxySigns = () => false, getSessio
       let early = '';
       const trace = createTrace();
       const ctx = {
-        client: client.scoped(trace), session: getSession(), follows, navigate, replace,
+        client: client.scoped(trace), session: getSession(), poster, follows, navigate, replace,
         reload: () => {
           views.get(key)?.dispose();
           views.delete(key);
@@ -289,6 +290,11 @@ export function createApp(el, { getProxy, getProxySigns = () => false, getSessio
       toggleWho(current?.client ?? client, who);
       return;
     }
+    const own = e.target.closest('button[data-own]');
+    if (own) {
+      ownAction(own, { poster, client: current?.client ?? client });
+      return;
+    }
     const reveal = e.target.closest('.reveal');
     if (reveal) {
       reveal.closest('.cw, .hider')?.classList.toggle('open');
@@ -314,8 +320,8 @@ export function createApp(el, { getProxy, getProxySigns = () => false, getSessio
     }
     // Like Mastodon: a click on a post's background opens its thread.
     const card = e.target.closest('article.status[data-url]');
-    if (card && !card.classList.contains('focus') && !card.classList.contains('unreadable')
-      && !e.target.closest('a, button, video, audio, summary, details') && !getSelection()?.toString()) {
+    if (card && !card.classList.contains('focus') && !card.classList.contains('unreadable') && !card.classList.contains('deleted')
+      && !e.target.closest('a, button, video, audio, summary, details, form, .own-note') && !getSelection()?.toString()) {
       navigate('post', card.dataset.url);
     }
   });

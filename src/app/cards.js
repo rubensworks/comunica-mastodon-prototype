@@ -12,6 +12,11 @@ export const ICONS = {
   lock: svg('M12 2a5 5 0 0 0-5 5v3H5v12h14V10h-2V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 0 1 6 0v3H9z'),
 };
 
+// The account signed in to post, whose posts get Edit and Delete.
+let owner = null;
+export const setOwner = actor => { owner = actor ?? null; };
+export const OWN_ACTIONS = '<span class="own"><button type="button" class="own-action" data-own="edit">Edit</button><button type="button" class="own-action" data-own="delete">Delete</button></span>';
+
 // Views take one value, and some take more: a hashtag view names the profile whose follows it searches.
 export const EXTRA = { tag: ['in'] };
 export const KINDS = ['post', 'profile', 'home', 'discover', 'tag'];
@@ -146,13 +151,18 @@ export function replyStat(replies, found, counted, server, listed) {
   return `<span class="found" title="${esc(title)}">${ICONS.reply}<b>${count(found)}</b> ${rest}</span>`;
 }
 
+// The text of a post, behind its content warning if it has one, and its media.
+export function statusBody(n) {
+  const text = clean(n.content);
+  return n.cw
+    ? `<div class="cw"><p>${esc(n.cw)}</p><button type="button" class="reveal">Show more</button><div class="cw-body">${text}${media(n.media)}</div></div>`
+    : `${text ? `<div class="content">${text}</div>` : ''}${media(n.media, n.sensitive)}`;
+}
+
 export function statusCard(n, { info, focus = false, boostedBy, missing, extra = '', replies, found = 0, counted, replyTo = false } = {}) {
   const who = handle(n.author ?? n.url, info);
   const name = info?.name || who.split('@')[1] || who;
-  const text = clean(n.content);
-  const body = n.cw
-    ? `<div class="cw"><p>${esc(n.cw)}</p><button type="button" class="reveal">Show more</button><div class="cw-body">${text}${media(n.media)}</div></div>`
-    : `${text ? `<div class="content">${text}</div>` : ''}${media(n.media, n.sensitive)}`;
+  const body = statusBody(n);
   const link = n.link ?? n.url;
   const host = (() => { try { return new URL(link).host; } catch { return ''; } })();
   const server = (() => { try { return new URL(n.url).host; } catch { return 'The server'; } })();
@@ -162,6 +172,7 @@ export function statusCard(n, { info, focus = false, boostedBy, missing, extra =
     ${replyStat(replies ?? n.replyCount?.count, found, counted, server, replies == null ? n.replyCount : null)}
     ${whoStat('shares', ICONS.boost, 'Boosts: who boosted this', n.shares, n.sharesAt)}
     ${whoStat('likes', ICONS.fav, 'Favourites: who favourited this', n.likes, n.likesAt)}
+    ${owner && n.author === owner ? OWN_ACTIONS : ''}
     <a class="origin" href="${esc(link)}" target="_blank" rel="noopener">${ICONS.external}<span>${esc(host)}</span></a>
   </footer>
   <div class="who-list" hidden></div>`;
@@ -179,7 +190,7 @@ export function statusCard(n, { info, focus = false, boostedBy, missing, extra =
           ${!focus && n.published ? navLink('post', n.url, `<time datetime="${esc(n.published)}" title="${esc(fullTime(n.published))}">${esc(relTime(n.published))}</time>`, 'time') : ''}
         </header>
         ${replyTo && n.parent ? `<p class="replying">${ICONS.reply}${navLink('post', n.parent, 'Replying to a post')}</p>` : ''}
-        ${body || (missing ? '' : '<div class="content muted">\u2026</div>')}
+        <div class="status-body">${body || (missing ? '' : '<div class="content muted">\u2026</div>')}</div>
         ${time}
         ${extra}
         ${missing ? '' : stats}

@@ -11,7 +11,7 @@ const isPrivateHost = host => /(?:^|\.)localhost\.?$/i.test(host)
 const MAX_REDIRECTS = 3;
 
 export function createProxy({
-  allowedOrigins = ['https://rubensworks.github.io'],
+  allowedOrigins = ['https://traversodon.rubensworks.net', 'https://rubensworks.github.io'],
   requireOrigin = false,
   allowLocal = false,
   userAgent = 'comunica-mastodon-prototype/0.1 (proxy)',

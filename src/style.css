@@ -324,6 +324,25 @@ label { display: block; font-size: 14px; font-weight: 500; margin: 8px 0 4px; }
 .local-note { margin: 0; align-self: center; flex: 1 1 16em; }
 .ghost-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; text-decoration: none; font-size: 14px; background: var(--card); margin-bottom: 6px; }
 button.ghost-btn { min-height: 0; font: 500 14px Geist, system-ui, sans-serif; line-height: 1.55; color: var(--ink); }
+/* Posting, and the signed-in account's own posts. */
+.composer { display: grid; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--card); }
+.composer textarea { font: 16px/1.5 Geist, system-ui, sans-serif; width: 100%; min-height: 5.5em; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); resize: vertical; }
+.composer input { background: var(--bg); }
+.composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.composer-bar button, .composer-bar select { min-height: 38px; font-size: 14px; padding: 0 12px; }
+.composer-bar select { font: 500 14px Geist, system-ui, sans-serif; color: var(--ink); border-radius: 8px; border: 1px solid var(--line); background: var(--card); max-width: 100%; }
+.composer .cw-toggle[aria-pressed="true"] { border-color: var(--acc); color: var(--acc); }
+.composer-note { flex: 1 1 10em; font-size: 14px; color: var(--muted); }
+.composer-error { color: var(--acc); }
+.composer.editing { padding: 0; border: 0; margin-top: 6px; background: none; }
+.actions .own { display: inline-flex; gap: 4px; align-items: center; font-size: 13px; }
+.actions .own-action { min-height: 0; padding: 3px 8px; font: 500 13px Geist, system-ui, sans-serif; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--muted); }
+.actions .own-action:hover { color: var(--ink); }
+.actions .own-action.danger { color: var(--acc); border-color: var(--acc); }
+.status.editing .actions .own { visibility: hidden; }
+.own-note { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
+.own-note:empty { display: none; }
+.status.deleted .avatar { filter: grayscale(1); opacity: .6; }
 .follow-here[aria-pressed="true"] { border-color: var(--acc); }
 .follow-here[aria-pressed="true"]::before { content: "\2713"; color: var(--acc); }
 /* Reserved from the start, so that the posts below do not move when it shows. */

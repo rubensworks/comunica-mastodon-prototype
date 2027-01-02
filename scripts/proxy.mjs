@@ -13,7 +13,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 
 const handle = createProxy({
   allowedOrigins: [
-    'https://rubensworks.github.io',
+    'https://traversodon.rubensworks.net', 'https://rubensworks.github.io',
     `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`,
     'http://localhost:5173', 'http://localhost:4173',
     ...(process.env.XRAY_ALLOWED_ORIGINS ?? '').split(',').filter(Boolean),

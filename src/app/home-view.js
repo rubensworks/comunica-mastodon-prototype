@@ -8,6 +8,7 @@ import { createPoller } from '../core/refresh.js';
 import { exportFollows, parseFollows } from '../core/follow-list.js';
 import { handle, navLink } from './cards.js';
 import { outboxItem, setBoosted } from './outbox-item.js';
+import { postComposer } from './composer.js';
 
 // The input that opens the timeline of the accounts followed in this browser.
 export const LOCAL = 'local';
@@ -105,6 +106,10 @@ export function homeView(ctx, input) {
   const loads = new WeakMap();
   const firsts = new Map();
   const memory = ctx.client.memory;
+  // Caches may still hold the posts of the signed-in account from before a change made here.
+  const freshen = async (actor, url) => {
+    if (isMe(actor) && ctx.poster?.current()?.actor === actor) await ctx.client.reread(url, { signal, priority: 'high' }).catch(() => {});
+  };
 
   ctx.setTitle(local ? 'Your timeline' : 'Home');
 
@@ -351,6 +356,7 @@ export function homeView(ctx, input) {
       }
       if (known?.first) {
         infos.set(actor, isMe(actor) ? me : known.info);
+        await freshen(actor, known.first);
         if (await readPage(actor, known.first, 'low', { remembered: true })) return;
         memory.forget(actor);
         infos.delete(actor);
@@ -361,6 +367,7 @@ export function homeView(ctx, input) {
       if (!info.outbox) return fail(actor, 'lists no posts', true);
       const ob = await outboxGate(hostOf(info.outbox), () => ctx.client.outbox(info.outbox, { signal, priority: 'low' }));
       if (ob.status !== 200) return fail(actor, why(ob.status), KEPT.has(ob.status));
+      await freshen(actor, ob.first);
       if (await readPage(actor, ob.first, 'low')) memory.set(actor, { info: keptInfo(info), first: CURSOR.test(ob.first) ? null : ob.first });
     } catch {
       if (!signal.aborted) fail(actor, why(ctx.client.statusOf(actor)));
@@ -454,6 +461,13 @@ export function homeView(ctx, input) {
     me = { actor: p.actor, name: p.name, username: p.username, icon: p.icon, handle: p.handle, outbox: p.outbox };
     ctx.setTitle(`Home of ${p.name || handle(p.actor, p)}`);
     infos.set(me.actor, me);
+    // The signed-in account's own posts show at the top at once, before a check for new posts would find them.
+    if (ctx.poster?.current()?.actor === me.actor) {
+      $q('.home-head').after(postComposer(ctx, item => {
+        timeline.refresh(me.actor, [item]);
+        render({ release: true });
+      }));
+    }
     const reads = [readAccount(me.actor)];
     const list = p.following ? await ctx.client.members(p.following, {
       signal,

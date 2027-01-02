@@ -1,10 +1,10 @@
 # Traversodon
 
-From server-driven to client-driven reading. On Mastodon, your view of a thread is whatever copies your server received. Traversodon is a read-only fediverse client that instead reads profiles, posts, boosts and whole threads from the servers they live on, by querying their public ActivityPub documents as RDF with [Comunica](https://comunica.dev/). A reachability check shows which servers know which replies.
+From server-driven to client-driven reading. On Mastodon, your view of a thread is whatever copies your server received. Traversodon is a fediverse client that instead reads profiles, posts, boosts and whole threads from the servers they live on, by querying their public ActivityPub documents as RDF with [Comunica](https://comunica.dev/). A reachability check shows which servers know which replies. Accounts on servers with ActivityPub's client-to-server API, such as [Hermit Crab](https://github.com/rubensworks/hermit-crab.js) sites, can also post, edit and delete from it.
 
 The name combines link traversal with the "-odon" (tooth) ending of mastodon; Traversodon is also a real Triassic animal, a distant mammal relative.
 
-**Live page:** https://rubensworks.github.io/comunica-mastodon-prototype/
+**Live page:** https://traversodon.rubensworks.net/
 
 ## The client
 
@@ -166,7 +166,7 @@ Fetched documents are cached for 10 minutes (Comunica also keeps the documents i
 
 ## Findings
 
-The [findings page](https://rubensworks.github.io/comunica-mastodon-prototype/findings.html) shows 37 threads sampled from the trending posts of eight large servers on 2026-12-27:
+The [findings page](https://traversodon.rubensworks.net/findings.html) shows 37 threads sampled from the trending posts of eight large servers on 2026-12-27:
 
 - Following `replies` links anonymously reached 71% of 542 replies.
 - 19% sat on 72 servers that refuse unsigned requests (authorized fetch). In 10 of the 37 threads, the root post itself needs a signed request.
@@ -206,7 +206,19 @@ Some servers refuse unsigned requests: mastodon.social for actors, and servers i
 
 The token is kept in this browser's storage, and anyone who has it can read through your server until it expires or you revoke it, so only set it up in your own browsers. The proxy only answers the origins listed in its `proxy.origins`.
 
-## Signing in
+## Posting
+
+Accounts on a server with ActivityPub's client-to-server API can post from Traversodon: under **Post from Traversodon** on the start page, enter your `@user@server` handle or actor link and sign in on your server's own page. This follows the [Basic Profile for Social API Servers](https://swicg.github.io/activitypub-api/basicprofile) of the W3C Social Web Community Group. Mastodon does not offer this API; [Hermit Crab](https://github.com/rubensworks/hermit-crab.js) does, with its `api` section.
+
+- **Finding the server.** WebFinger gives the actor, whose `endpoints` name the OAuth authorization and token endpoints (`oauthAuthorizationEndpoint`, `oauthTokenEndpoint`). The server's [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414) metadata adds the revocation endpoint and the issuer, and names the endpoints for actors that do not.
+- **Signing in.** OAuth's authorization code flow with PKCE (S256), for the scopes `identity`, `createcontent`, `updatecontent` and `deletecontent` of the Basic Profile. There is no app registration: the client id is `https://traversodon.rubensworks.net/client.json`, a [client ID metadata document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/) that is also an ActivityStreams `Application` ([FEP-d8c2](https://w3id.org/fep/d8c2)). The build writes it from `APP_URL` and `REDIRECT_URIS` in `src/config.js`. It lists where sign-in may return: the live page, and `http://localhost:5173/`, `:4173/` and `:8787/` for `npm run dev`, `vite preview` and `npm start`. Elsewhere, the sign-in button stays off and says where posting works. If the server picks another of its accounts than the one typed (`activitypub_actor_id` in the token response), that account is used, as long as it is on the same server.
+- **Tokens.** The access token, the refresh token and the account are kept in `localStorage` under `traversodon:c2s`. An access token is renewed shortly before it expires, or when the outbox refuses it, with the refresh token, which the server replaces each time. Tabs take turns renewing, with the Web Locks API, as a refresh token works only once and a server may end the sign-in when a replaced one comes back. A refused refresh token ends the sign-in here. **Sign out** forgets the tokens and revokes the refresh token on the server, which ends the sign-in there.
+- **Posting.** Your home timeline and your profile get a box for a post: Markdown, an optional content warning, public or unlisted. It is sent as a `Create` with the Markdown in `source` (`text/markdown`) and a plain HTML copy in `content`, for servers that only take HTML. After the server answers `201`, the post is read from the address in its `Location` header and shows at the top at once.
+- **Your own posts.** Their cards have **Edit**, which loads the post's Markdown from its `source`, and **Delete**, which asks first. An edit is a partial `Update`; an empty content warning removes the old one (`summary: null`). The card then shows the post as the server serves it. The views of your own home timeline and profile read your outbox past the caches, so a post made or deleted here shows right away.
+
+Not supported yet: replies, media, posts for followers only, and more than one account at a time.
+
+## Signing in to your Mastodon server
 
 Signing in is optional. The page registers an app on your server with the scopes `read:search read:statuses` and uses PKCE. The token stays in your browser's `localStorage`, and signing out revokes it. Your server then:
 
@@ -219,7 +231,7 @@ Signing in is optional. The page registers an app on your server with the scopes
 npm run dev       # Vite dev server on :5173; also run `npm run proxy`
                   # and paste http://localhost:8787/proxy?url= as the proxy URL
 npm test          # core logic against a mock fediverse, and the proxy
-npm run build && npm run e2e   # Playwright: profiles, boosts, threads, reachability, the query panel, back and exit, sign-in, no proxy, signing proxy, the home screen app
+npm run build && npm run e2e   # Playwright: profiles, boosts, threads, reachability, the query panel, back and exit, sign-in, no proxy, signing proxy, posting, the home screen app
 ```
 
 `npm run e2e` takes `XRAY_REAL=1`, which also opens an example thread and profile on the real fediverse, and `SHOTS=<dir>`, which saves screenshots.

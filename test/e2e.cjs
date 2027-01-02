@@ -1,5 +1,5 @@
-// Browser test of the built client against mock servers: profiles, home timelines, boosts, threads, reachability, sign-in
-// and the home screen app.
+// Browser test of the built client against mock servers: profiles, home timelines, boosts, threads, reachability, sign-in,
+// posting through ActivityPub's client-to-server API, and the home screen app.
 // Needs Playwright and a build: npm run build && node test/e2e.cjs
 // Optional: XRAY_REAL=1 also opens a real example thread and profile. SHOTS=<dir> saves screenshots.
 const { spawn } = require('node:child_process');
@@ -11,8 +11,8 @@ const path = require('node:path');
 
 const PORT = 8788;
 const APP = `http://localhost:${PORT}/`;
-// The built app without a proxy, like GitHub Pages.
-const BARE_PORT = 8790;
+// The built app without a proxy, like GitHub Pages, at the port of vite preview, which the client document lists.
+const BARE_PORT = 4173;
 const BARE = `http://localhost:${BARE_PORT}/`;
 const DIST = path.join(__dirname, '../dist');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
@@ -820,6 +820,113 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     await signing.click('#signing-save');
     await signing.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('signing proxy'));
     assert.equal(await signing.inputValue('#signing-url'), '', 'a saved token leaves the field');
+
+    // Sign in to post on a server with ActivityPub's client-to-server API, then post, edit and delete. WebFinger goes
+    // over https, which the mock's H gets as http. The first access token expires at once, so the first post renews it.
+    const poster = await newPage();
+    if (hostedOrigin) await poster.route(`${hostedOrigin}/**`, route => route.abort());
+    const hHost = new URL(mock.H).host;
+    await poster.route(u => u.protocol === 'https:' && u.host === hHost, async route => {
+      const u = new URL(route.request().url());
+      u.protocol = 'http:';
+      await route.fulfill({ response: await route.fetch({ url: u.href }) });
+    });
+    const testActor = mock.posting.actor;
+    await poster.goto(BARE);
+    await poster.fill('#proxy-url', `${APP}proxy?url=`);
+    await poster.click('#proxy-save');
+    await poster.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('The client uses'));
+    assert.match(await text(poster, '#post-status'), /client-to-server API, such as a Hermit Crab site/);
+    await poster.fill('#post-account', `${mock.B}/users/bob`);
+    await poster.click('#post-sign-in');
+    await poster.waitForFunction(() => document.getElementById('post-status').textContent.includes('does not offer'));
+    assert.match(await text(poster, '#post-status'), /^127\.0\.0\.1:\d+ does not offer ActivityPub’s client-to-server API, so Traversodon can’t post there\. Mastodon servers don’t offer it\./);
+    mock.posting.expiresIn = 30;
+    await poster.fill('#post-account', `@test@${hHost}`);
+    await poster.click('#post-sign-in');
+    await poster.waitForSelector('text=Traversodon wants to post as test.');
+    assert.equal(new URL(poster.url()).origin, mock.H, 'the server\u2019s own sign-in page');
+    await poster.click('button[value="allow"]');
+    await poster.waitForSelector('.home-view .composer textarea', { timeout: 30000 });
+    assert.deepEqual(routeOf(poster), { home: `@test@${hHost}` }, 'the home timeline of the account that signed in, without the code');
+    assert.equal(await poster.evaluate(() => localStorage.getItem('traversodon:me')), `@test@${hHost}`);
+    await poster.waitForFunction(() => /only their own posts show/.test(document.querySelector('.home-status').textContent));
+
+    // HTML in a post is refused by the server, which says why; the text stays in the box.
+    await poster.fill('.home-view .composer textarea', 'A <b>bold</b> try');
+    await poster.click('.home-view .composer button[type="submit"]');
+    await poster.waitForSelector('.home-view .composer-error >> text=Posts may not contain HTML');
+    assert.equal(await poster.inputValue('.home-view .composer textarea'), 'A <b>bold</b> try');
+    assert.equal(mock.posting.refreshes, 1, 'the expiring token was renewed first');
+    const [refused, afterRefused] = mock.posting.activities;
+    assert.equal(refused.token, [...mock.posting.access.keys()].at(-1), 'with the renewed token');
+    assert.equal(afterRefused, undefined);
+
+    mock.posting.expiresIn = 3600;
+    await poster.fill('.home-view .composer textarea', 'Hello from *Traversodon*\n\nSecond paragraph');
+    await poster.click('.home-view .composer .cw-toggle');
+    await poster.fill('.home-view .composer input[name="cw"]', 'Testing');
+    await poster.selectOption('.home-view .composer select', 'unlisted');
+    await poster.click('.home-view .composer button[type="submit"]');
+    await poster.waitForSelector('.home-view .composer-note >> text=Posted.');
+    const createdActivity = mock.posting.activities.at(-1);
+    assert.equal(createdActivity.type, 'Create');
+    assert.deepEqual([createdActivity.object.to, createdActivity.object.cc, createdActivity.object.summary], [[`${testActor}/followers`], ['https://www.w3.org/ns/activitystreams#Public'], 'Testing']);
+    assert.deepEqual(createdActivity.object.source, { content: 'Hello from *Traversodon*\n\nSecond paragraph', mediaType: 'text/markdown' });
+    assert.equal(await poster.inputValue('.home-view .composer textarea'), '', 'the box empties');
+    assert.ok(await poster.isHidden('.home-view .composer input[name="cw"]'));
+    const ownCard = poster.locator('.home-view .timeline .status').first();
+    await ownCard.locator('.cw >> text=Testing').waitFor();
+    assert.equal(await ownCard.getAttribute('data-url'), `${testActor}/posts/1`, 'the new post shows at the top at once');
+    await ownCard.locator('.reveal').click();
+    assert.match(await ownCard.locator('.cw-body').textContent(), /Hello from \*Traversodon\*/);
+    await shot(poster, 'e2e-posted');
+
+    // Edit loads the post's Markdown; Save shows the post as the server serves it then.
+    await ownCard.locator('[data-own="edit"]').click();
+    const ownEditor = ownCard.locator('.composer.editing');
+    await ownEditor.waitFor();
+    assert.equal(await ownEditor.locator('textarea').inputValue(), 'Hello from *Traversodon*\n\nSecond paragraph');
+    assert.equal(await ownEditor.locator('input[name="cw"]').inputValue(), 'Testing');
+    assert.deepEqual(routeOf(poster), { home: `@test@${hHost}` }, 'a click in the box does not open the thread');
+    await ownEditor.locator('textarea').fill('Edited from Traversodon');
+    await ownEditor.locator('.cw-toggle').click();
+    await ownEditor.locator('button[type="submit"]').click();
+    await ownCard.locator('.own-note >> text=Saved.').waitFor();
+    assert.equal(await ownCard.locator('.content').textContent(), 'Edited from Traversodon');
+    assert.equal(await ownCard.locator('.cw').count(), 0, 'the content warning is gone');
+    assert.deepEqual(mock.posting.activities.at(-1).object.summary, null);
+
+    // Delete asks first.
+    await ownCard.locator('[data-own="delete"]').click();
+    await ownCard.locator('[data-own="keep"]').click();
+    assert.equal(mock.posting.activities.at(-1).type, 'Update', 'kept');
+    await ownCard.locator('[data-own="delete"]').click();
+    await ownCard.locator('[data-own="confirm"]').click();
+    await ownCard.locator('text=You deleted this post.').waitFor();
+    assert.deepEqual([mock.posting.activities.at(-1).type, mock.posting.activities.at(-1).object], ['Delete', `${testActor}/posts/1`]);
+
+    // The profile of the account that signed in has the box too, and Edit and Delete on its posts.
+    await poster.click('.home-view .timeline .status .name');
+    await poster.waitForSelector('.profile-view .composer textarea');
+    await poster.fill('.profile-view .composer textarea', 'Posted from the profile');
+    await poster.keyboard.press('Control+Enter');
+    await poster.waitForSelector('.profile-view .timeline .status >> text=Posted from the profile');
+    assert.ok(await poster.isVisible('.profile-view .timeline .status [data-own="edit"]'));
+    await poster.click('.exit');
+    assert.match(await text(poster, '#post-status'), new RegExp(`^Signed in as @test@${hHost.replace(/\./g, '\\.')}\.`));
+    await poster.click('#post-sign-out');
+    await poster.waitForSelector('#post-form:not([hidden])');
+    assert.equal(mock.posting.revoked.length, 1, 'the grant ends on the server');
+    assert.equal(await poster.evaluate(() => localStorage.getItem('traversodon:c2s')), null);
+    await poster.close();
+
+    // Only the addresses that the client document lists can sign in.
+    const elsewherePage = await newPage();
+    await elsewherePage.goto(APP);
+    assert.ok(await elsewherePage.isDisabled('#post-sign-in'));
+    assert.match(await text(elsewherePage, '#post-status'), /Posting works on https:\/\/traversodon\.rubensworks\.net\/, the address that Traversodon’s client document names\./);
+    await elsewherePage.close();
 
     if (hostedOrigin) {
       const hosted = await newPage();

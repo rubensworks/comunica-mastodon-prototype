@@ -13,6 +13,8 @@
 // `state.notModified` lists the URLs answered so. Change `docs` to change what A and B serve.
 // Regenerate it with: hermit-crab build test/fixtures/static-site/src --out test/fixtures/static-site/build --offline
 // P: a stand-in for hermit-crab proxy, which signs requests that are refused unsigned. Its token is SIGNING_TOKEN.
+// H: a server with ActivityPub's client-to-server API, like a Hermit Crab site with its api section, where test posts.
+// Its sign-in page takes the client document that the build wrote as the one at CLIENT_ID. See postingServer.
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -20,8 +22,8 @@ import { readFile } from 'node:fs/promises';
 const AS = 'https://www.w3.org/ns/activitystreams';
 
 export async function startMockFediverse() {
-  const servers = await Promise.all([0, 0, 0, 0, 0].map(() => listen()));
-  const [A, B, C, S, P] = servers.map(s => `http://127.0.0.1:${s.address().port}`);
+  const servers = await Promise.all([0, 0, 0, 0, 0, 0].map(() => listen()));
+  const [A, B, C, S, P, H] = servers.map(s => `http://127.0.0.1:${s.address().port}`);
   const root = `${A}/users/alice/statuses/1`;
   const bob = `${B}/users/bob/statuses/2`;
   const carol = `${C}/users/carol/statuses/3`;
@@ -221,7 +223,9 @@ export async function startMockFediverse() {
   servers[2].on('request', handle('C'));
   servers[3].on('request', staticSite({ 'https://static.test': S, 'https://a.test': A, 'https://b.test': B, 'https://c.test': C, '@static.test': `@${hostOf(A)}` }, state.notModified));
   servers[4].on('request', signingProxy(P));
-  return { A, B, C, S, P, signingSetting: `${P}/actor/proxy?token=${SIGNING_TOKEN}`, root, bob, carol, dan, gina, ivy, hank, olga: discovery.olga, ctx, state, docs, close: () => Promise.all(servers.map(s => new Promise(r => s.close(r)))) };
+  const posting = postingServer(H);
+  servers[5].on('request', posting.handle);
+  return { A, B, C, S, P, H, posting: posting.state, signingSetting: `${P}/actor/proxy?token=${SIGNING_TOKEN}`, root, bob, carol, dan, gina, ivy, hank, olga: discovery.olga, ctx, state, docs, close: () => Promise.all(servers.map(s => new Promise(r => s.close(r)))) };
 }
 
 const hostOf = url => new URL(url).host;
@@ -320,6 +324,144 @@ function signingProxy(P) {
     res.setHeader('hermit-crab-signed', String(signed));
     res.end(Buffer.from(await answer.arrayBuffer()));
   };
+}
+// Sign-in with the authorization code flow and PKCE, tokens that expire after `state.expiresIn` seconds and rotating
+// refresh tokens, and an outbox that takes Create, Update and Delete of notes, whose posts it serves at once. Everything
+// may be read cross-origin, and preflight requests allow the Authorization header, as Hermit Crab's nginx does.
+// `state.activities` lists what the outbox took, with the token each came with.
+const CLIENT_DOCUMENT = new URL('../dist/client.json', import.meta.url);
+function postingServer(H) {
+  const actor = `${H}/ap/test`;
+  const posts = new Map();
+  const state = { actor, expiresIn: 3600, codes: new Map(), access: new Map(), refresh: new Map(), activities: [], refreshes: 0, revoked: [] };
+  let n = 0;
+  const token = () => `t${++n}`;
+  const note = p => ({
+    '@context': AS, id: p.id, type: 'Note', attributedTo: actor, published: p.published, ...p.updated ? { updated: p.updated } : {},
+    to: p.to, cc: p.cc, content: p.content, ...p.summary ? { summary: p.summary } : {}, source: p.source,
+  });
+  const live = () => [...posts.values()].filter(p => !p.deleted).reverse();
+  const docs = () => ({
+    [actor]: {
+      '@context': AS, id: actor, type: 'Person', preferredUsername: 'test', name: 'Test', summary: '<p>Posts from apps.</p>', url: actor,
+      outbox: `${actor}/outbox`, followers: `${actor}/followers`, following: `${actor}/following`, published: '2026-01-01T00:00:00Z',
+      endpoints: { oauthAuthorizationEndpoint: `${H}/oauth/authorize`, oauthTokenEndpoint: `${H}/oauth/token` },
+    },
+    [`${actor}/outbox`]: { '@context': AS, id: `${actor}/outbox`, type: 'OrderedCollection', totalItems: live().length, first: `${actor}/outbox?page=1` },
+    [`${actor}/outbox?page=1`]: {
+      '@context': AS, id: `${actor}/outbox?page=1`, type: 'OrderedCollectionPage', partOf: `${actor}/outbox`,
+      orderedItems: live().map(p => ({ id: `${p.id}/activity`, type: 'Create', actor, published: p.published, object: note(p) })),
+    },
+    [`${actor}/followers`]: { '@context': AS, id: `${actor}/followers`, type: 'OrderedCollection', totalItems: 3 },
+    [`${actor}/following`]: { '@context': AS, id: `${actor}/following`, type: 'OrderedCollection', totalItems: 0, orderedItems: [] },
+    [`${H}/.well-known/oauth-authorization-server`]: {
+      issuer: H, authorization_endpoint: `${H}/oauth/authorize`, token_endpoint: `${H}/oauth/token`, revocation_endpoint: `${H}/oauth/revoke`,
+      client_id_metadata_document_supported: true,
+    },
+    ...Object.fromEntries([...posts.values()].flatMap(p => (p.deleted ? [] : [[p.id, note(p)], [`${p.id}/activity`, { '@context': AS, id: `${p.id}/activity`, type: 'Create', actor, object: note(p) }]]))),
+  });
+  const issue = (grant, res) => {
+    const access = token();
+    const refresh = token();
+    state.access.set(access, { grant, expires: Date.now() + state.expiresIn * 1000 });
+    state.refresh.set(refresh, { grant, used: false });
+    json(res, 200, { access_token: access, token_type: 'Bearer', expires_in: state.expiresIn, refresh_token: refresh, scope: grant.scope, activitypub_actor_id: actor });
+  };
+  const handle = async (req, res) => {
+    res.setHeader('access-control-allow-origin', '*');
+    res.setHeader('access-control-expose-headers', 'Location, WWW-Authenticate');
+    if (req.method === 'OPTIONS') {
+      res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+      res.setHeader('access-control-allow-headers', 'Authorization, *');
+      return end(res, 204);
+    }
+    const { pathname, searchParams } = new URL(req.url, H);
+    const url = H + pathname + (searchParams.size ? `?${searchParams}` : '');
+    if (pathname === '/.well-known/webfinger' && searchParams.get('resource') === `acct:test@${hostOf(H)}`) {
+      return json(res, 200, { subject: `acct:test@${hostOf(H)}`, links: [{ rel: 'self', type: 'application/activity+json', href: actor }] }, 'application/jrd+json');
+    }
+    const body = req.method === 'POST' ? await readBody(req) : null;
+    if (pathname === '/oauth/authorize') {
+      const params = req.method === 'POST' ? new URLSearchParams(body) : searchParams;
+      const client = JSON.parse(await readFile(CLIENT_DOCUMENT, 'utf8'));
+      if (params.get('client_id') !== client.client_id || !client.redirect_uris.includes(params.get('redirect_uri'))) {
+        return json(res, 400, { error: 'Not a client, or not one of its redirect URIs' });
+      }
+      if (req.method !== 'POST') {
+        res.setHeader('content-type', 'text/html; charset=utf-8');
+        const hidden = [...params].map(([k, v]) => `<input type="hidden" name="${k}" value="${v.replace(/"/g, '&quot;')}">`).join('');
+        return res.end(`<!doctype html><title>Sign in</title><p>${client.client_name} wants to post as test.</p><form method="post">${hidden}<button name="decision" value="allow">Allow</button><button name="decision" value="deny">Deny</button></form>`);
+      }
+      const back = new URL(params.get('redirect_uri'));
+      back.searchParams.set('state', params.get('state'));
+      back.searchParams.set('iss', H);
+      if (params.get('decision') !== 'allow') back.searchParams.set('error', 'access_denied');
+      else {
+        const code = token();
+        state.codes.set(code, { challenge: params.get('code_challenge'), redirect: params.get('redirect_uri'), client: params.get('client_id'), scope: params.get('scope') });
+        back.searchParams.set('code', code);
+      }
+      res.statusCode = 303;
+      res.setHeader('location', back.href);
+      return res.end();
+    }
+    if (pathname === '/oauth/token' && req.method === 'POST') {
+      if (body.grant_type === 'authorization_code') {
+        const code = state.codes.get(body.code);
+        state.codes.delete(body.code);
+        const ok = code && code.client === body.client_id && code.redirect === body.redirect_uri
+          && createHash('sha256').update(body.code_verifier ?? '').digest('base64url') === code.challenge;
+        return ok ? issue({ client: code.client, scope: code.scope, ended: false }, res) : json(res, 400, { error: 'invalid_grant' });
+      }
+      const old = state.refresh.get(body.refresh_token);
+      if (!old || old.grant.ended || old.grant.client !== body.client_id) return json(res, 400, { error: 'invalid_grant' });
+      // A refresh token that was replaced ends its grant, as it may have been stolen.
+      if (old.used) {
+        old.grant.ended = true;
+        return json(res, 400, { error: 'invalid_grant' });
+      }
+      old.used = true;
+      state.refreshes++;
+      return issue(old.grant, res);
+    }
+    if (pathname === '/oauth/revoke' && req.method === 'POST') {
+      state.revoked.push(body.token);
+      const grant = (state.refresh.get(body.token) ?? state.access.get(body.token))?.grant;
+      if (grant) grant.ended = true;
+      return end(res, 200);
+    }
+    if (pathname === '/ap/test/outbox' && req.method === 'POST') {
+      const bearer = (req.headers.authorization ?? '').replace(/^Bearer /, '');
+      const access = state.access.get(bearer);
+      if (!access || access.grant.ended || access.expires < Date.now()) {
+        res.setHeader('www-authenticate', 'Bearer error="invalid_token"');
+        return json(res, 401, { detail: 'Posting needs a valid access token for this actor' }, 'application/problem+json');
+      }
+      if (!req.headers['content-type']?.startsWith('application/activity+json')) return json(res, 415, { detail: 'Send activities as application/activity+json' });
+      state.activities.push({ ...body, token: bearer });
+      const now = new Date().toISOString();
+      if (body.type === 'Create') {
+        if (/<[a-z]/i.test(body.object.source.content)) return json(res, 400, { detail: 'Posts may not contain HTML' }, 'application/problem+json');
+        const id = `${actor}/posts/${posts.size + 1}`;
+        posts.set(id, { id, published: now, to: body.object.to, cc: body.object.cc, content: body.object.content, summary: body.object.summary, source: body.object.source });
+        res.statusCode = 201;
+        res.setHeader('location', `${id}/activity`);
+        return res.end();
+      }
+      const post = posts.get(body.type === 'Delete' ? body.object : body.object.id);
+      if (!post || post.deleted) return json(res, 404, { detail: 'The object must be a post of this actor' });
+      if (body.type === 'Update') Object.assign(post, { content: body.object.content, source: body.object.source, summary: body.object.summary ?? undefined, updated: now });
+      else post.deleted = true;
+      res.statusCode = 201;
+      res.setHeader('location', `${post.id}#${body.type.toLowerCase()}-${now}`);
+      return res.end();
+    }
+    const doc = docs()[url];
+    if (doc) return json(res, 200, doc, url.includes('/.well-known/') ? 'application/json' : 'application/activity+json');
+    if ([...posts.values()].some(p => p.deleted && url === p.id)) return json(res, 410, { '@context': AS, id: url, type: 'Tombstone' }, 'application/activity+json');
+    return json(res, 404, { error: 'Not found' });
+  };
+  return { handle, state };
 }
 const SCHEMA = { schema: 'http://schema.org#', PropertyValue: 'schema:PropertyValue', value: 'schema:value', toot: 'http://joinmastodon.org/ns#', discoverable: 'toot:discoverable' };
 // An actor with counted outbox, followers and following collections, like Mastodon serves them.

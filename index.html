@@ -100,6 +100,21 @@
   <section class="band" id="live">
     <div class="wrap">
       <div class="settings">
+        <div class="setting" id="post-setting">
+          <h2>Post from Traversodon <span class="muted">(optional)</span></h2>
+          <p id="post-status" class="muted"></p>
+          <form id="post-form">
+            <label for="post-account">Your account</label>
+            <div class="row">
+              <input id="post-account" placeholder="@you@your.server" autocomplete="off" autocapitalize="off" spellcheck="false">
+              <button id="post-sign-in" type="submit" class="ghost">Sign in to post</button>
+            </div>
+          </form>
+          <div class="row" id="post-signed-in" hidden>
+            <button id="post-home" type="button" class="ghost">Write a post</button>
+            <button id="post-sign-out" type="button" class="ghost">Sign out</button>
+          </div>
+        </div>
         <div class="setting">
           <h2>Your Mastodon account <span class="muted">(optional)</span></h2>
           <p id="auth-status" class="muted"></p>

@@ -2,6 +2,7 @@
 import { esc } from '../ui.js';
 import { ICONS, avatar, bigCount, clean, handle, navLink } from './cards.js';
 import { outboxItem } from './outbox-item.js';
+import { postComposer } from './composer.js';
 
 const isIri = v => /^https?:\/\//.test(v);
 
@@ -102,6 +103,14 @@ export function profileView(ctx, input) {
     self = { actor: p.actor, name: p.name, username: p.username, icon: p.icon, handle: p.handle };
     ctx.setTitle(p.name || handle(p.actor, p));
     head(p);
+    const own = ctx.poster?.current()?.actor === p.actor;
+    if (own) {
+      $q('.profile-head').after(postComposer(ctx, item => {
+        const li = document.createElement('li');
+        outboxItem(ctx, li, item, item.note, self, signal);
+        $q('.timeline').prepend(li);
+      }));
+    }
     const ob = p.outbox ? await ctx.client.outbox(p.outbox, { signal }) : { status: null };
     if (ob.status !== 200) {
       const note = $q('.timeline-note');
@@ -112,6 +121,8 @@ export function profileView(ctx, input) {
       loading = false;
       return;
     }
+    // Caches may still hold the posts from before a change made here.
+    if (own) await ctx.client.reread(ob.first, { signal, priority: 'high' }).catch(() => {});
     await loadPage(ob.first);
   })().catch(err => {
     if (signal.aborted) return;

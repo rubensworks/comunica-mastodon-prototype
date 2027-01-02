@@ -2,11 +2,12 @@ import { QUERIES } from './core/reach.js';
 import { session, signIn, signOut, completeSignIn, instanceOrigin } from './auth.js';
 import { $, esc, CATS, REASON_TEXT } from './ui.js';
 import { EXAMPLES, PROFILES } from './examples.js';
-import { HOSTED_PROXY } from './config.js';
+import { CLIENT_ID, HOSTED_PROXY, REDIRECT_URIS } from './config.js';
+import { SESSION_KEY, c2sAccount, discover, finishSignIn, isReturn, signInUrl } from './core/c2s.js';
 import { checkSetting, loadSetting, parseSetting, saveSetting, takeFromHash } from './core/signing-proxy.js';
 import { createApp } from './app/shell.js';
 import { acctOf, accountIdOf, Q } from './app/data.js';
-import { route, routeOf as routeIn } from './app/cards.js';
+import { handle, route, routeOf as routeIn, setOwner } from './app/cards.js';
 import { LOCAL } from './app/home-view.js';
 import { followList } from './core/follow-list.js';
 import { LIST_KEY } from './app/thread-view.js';
@@ -144,6 +145,73 @@ $('sign-out').onclick = async () => {
   updateAuth();
 };
 
+// Posting through ActivityPub's client-to-server API, for accounts on servers that offer it. The server's sign-in page
+// returns to this page, which must be one that the client document lists.
+const poster = c2sAccount({ storage: localStorage });
+const postRedirect = new URL('./', location.href).href;
+const POST_HELP = 'Sign in with an account on a server that offers ActivityPub\u2019s client-to-server API, such as a <a href="https://github.com/rubensworks/hermit-crab.js">Hermit Crab</a> site, to write posts on your home timeline and profile, and edit or delete them. Mastodon does not offer this API.';
+const POST_KEPT = 'The login stays in this browser, and renews itself as long as you use it at least once a month.';
+function updatePosting(problem = '') {
+  const s = poster.current();
+  setOwner(s?.actor);
+  $('post-form').hidden = !!s;
+  $('post-signed-in').hidden = !s;
+  const usable = REDIRECT_URIS.includes(postRedirect);
+  $('post-sign-in').disabled = !usable;
+  $('post-status').innerHTML = [
+    problem && `<b>${esc(problem)}</b>`,
+    s ? `Signed in as <b>${esc(s.handle ?? handle(s.actor))}</b>. Write posts on your home timeline and your profile, and edit or delete them from their cards. ${POST_KEPT}` : POST_HELP,
+    !s && (usable ? POST_KEPT : `Posting works on <a href="${esc(REDIRECT_URIS[0])}">${esc(REDIRECT_URIS[0])}</a>, the address that Traversodon\u2019s client document names.`),
+  ].filter(Boolean).join(' ');
+}
+// Another tab may sign in or out, or renew the token.
+addEventListener('storage', e => (e.key === SESSION_KEY || e.key === null) && updatePosting());
+$('post-form').onsubmit = async e => {
+  e.preventDefault();
+  const who = $('post-account').value.trim();
+  if (!who) return;
+  $('post-sign-in').disabled = true;
+  $('post-status').textContent = `Looking up ${who}\u2026`;
+  try {
+    const found = await discover(who);
+    location.assign(await signInUrl(found, { clientId: CLIENT_ID, redirectUri: postRedirect, pending: sessionStorage }));
+  } catch (err) {
+    updatePosting(err.message);
+  }
+};
+$('post-sign-out').onclick = async () => {
+  await poster.signOut();
+  updatePosting();
+};
+$('post-home').onclick = () => {
+  const s = poster.current();
+  if (s) enter('home', s.handle ?? s.actor);
+};
+
+// Finishes a sign-in that the server sent back to this page, either to post or to the Mastodon account.
+async function returnFromSignIn() {
+  const params = new URLSearchParams(location.search);
+  if (!isReturn(params, sessionStorage)) {
+    const r = await completeSignIn();
+    updateAuth();
+    const pending = r?.pendingUrl && classify(r.pendingUrl);
+    if (pending) history.replaceState({ app: true, depth: 0 }, '', route(pending.kind, pending.url));
+    return;
+  }
+  history.replaceState(null, '', location.pathname + location.hash);
+  try {
+    const { session: s } = await finishSignIn(params, { pending: sessionStorage, storage: localStorage });
+    const who = s.handle ?? s.actor;
+    localStorage.setItem(ME, who);
+    $('home-input').value = who;
+    updatePosting();
+    history.replaceState({ app: true, depth: 0 }, '', route('home', who));
+  } catch (err) {
+    updatePosting(err.message);
+    requestAnimationFrame(() => $('post-setting').scrollIntoView({ block: 'center' }));
+  }
+}
+
 // What a pasted link or handle opens: profiles by their address, anything else as a post.
 // The thread view switches to the profile view when the document turns out to be an account.
 function classify(raw) {
@@ -179,6 +247,7 @@ const app = createApp($('app'), {
   getProxy: () => proxy,
   getProxySigns: () => proxySigns,
   getSession: session,
+  poster,
   getMe: () => localStorage.getItem(ME),
   onShow: () => launch.show(history.state?.depth ?? 0, location.search),
   onExit: () => {
@@ -354,11 +423,9 @@ function renderHow() {
 renderExamples();
 renderHow();
 updateAuth();
+updatePosting();
 detectProxy();
-completeSignIn().then(r => {
-  updateAuth();
-  const pending = r?.pendingUrl && classify(r.pendingUrl);
-  if (pending) history.replaceState({ app: true, depth: 0 }, '', route(pending.kind, pending.url));
+returnFromSignIn().then(() => {
   const target = routeOf();
   if (!target) restoring = false;
   else {
