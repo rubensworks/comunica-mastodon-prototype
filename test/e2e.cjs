@@ -281,8 +281,17 @@ async function loadHome(page, posts) {
     await tab.close();
 
     // The status above the thread keeps its height while the thread loads, so the root stays where it was first shown.
+    // A reply is drawn with its media, not without them first.
     const still = await newPage();
+    const bobDoc = mock.docs[mock.bob];
+    mock.docs[mock.bob] = { ...bobDoc, attachment: [{ type: 'Document', mediaType: 'image/png', url: `${mock.B}/media/bob.png`, name: 'A picture', width: 400, height: 300 }] };
     mock.state.delays.set(mock.bob, 1500);
+    await still.addInitScript(() => {
+      window.e2eDrawn = [];
+      new MutationObserver(records => {
+        for (const r of records) for (const n of r.addedNodes) if (n.parentElement?.matches('.thread')) window.e2eDrawn.push([n.textContent.includes('Bob replies'), !!n.querySelector('.media')]);
+      }).observe(document, { childList: true, subtree: true });
+    });
     await still.goto(`${APP}?post=${encodeURIComponent(mock.root)}`);
     await still.waitForSelector('.thread .status');
     assert.ok(await still.isDisabled('.reach-run'), 'the reachability check waits for the thread');
@@ -291,7 +300,9 @@ async function loadHome(page, posts) {
     const firstTop = await rootTop();
     await still.waitForSelector('.reach-run:enabled', { timeout: 60000 });
     assert.equal(await rootTop(), firstTop, 'the root did not move');
+    assert.deepEqual((await still.evaluate(() => window.e2eDrawn)).filter(([bob]) => bob), [[true, true]], 'Bob\u2019s reply came with its picture');
     mock.state.delays.delete(mock.bob);
+    mock.docs[mock.bob] = bobDoc;
     await still.close();
 
     // Without the list, Comunica follows the reply links from the start.

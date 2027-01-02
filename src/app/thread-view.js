@@ -7,6 +7,9 @@ import { statusCard } from './cards.js';
 const sec = ms => `${(ms / 1000).toFixed(1)} s`;
 const PHASE_TEXT = { walk: 'Following reply links', context: 'Reading the home server\u2019s list', 'origin-api': 'Asking the origin server\u2019s Mastodon API', home: 'Asking your server', probe: 'Checking the replies the walk missed' };
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// A post is drawn once its own document is parsed, with its media and content warning, so that it does not grow later.
+// A slow parse holds it back this long at most.
+const PARSE_WAIT = 2000;
 const LIST_KEY = 'xray:thread-list';
 const useList = () => localStorage.getItem(LIST_KEY) !== 'off';
 const refusal = status => (status === 401 || status === 403 ? `refuses unsigned requests (HTTP ${status})`
@@ -83,6 +86,8 @@ export function threadView(ctx, input) {
   let frame = 0;
   let dirty = false;
   let scrolledToFocus = false;
+  let ready = false;
+  let holding = 0;
   // The view keeps the opened post where it is on screen until the reader scrolls.
   let following = true;
   for (const type of ['wheel', 'touchstart', 'keydown', 'mousedown']) addEventListener(type, () => { following = false; }, { passive: true, signal: ac.signal });
@@ -100,10 +105,15 @@ export function threadView(ctx, input) {
   ctx.setTitle('Thread');
 
   function upsert(p) {
-    const e = entries.get(p.url) ?? entries.set(p.url, { p, note: null, info: null, asked: false }).get(p.url);
+    const e = entries.get(p.url) ?? entries.set(p.url, { p, note: null, info: null, asked: false, parsed: false }).get(p.url);
     e.p = p;
     if (!e.asked) {
       e.asked = true;
+      const drawn = () => {
+        e.parsed = true;
+        schedule(true);
+      };
+      setTimeout(drawn, PARSE_WAIT);
       // The walk already fetched this document, so the query is answered from the cache.
       ctx.client.note(p.url, { signal: ac.signal }).then(n => {
         if (n.author) {
@@ -113,8 +123,8 @@ export function threadView(ctx, input) {
             schedule(true);
           });
         }
-        schedule(true);
-      }, () => {});
+        drawn();
+      }, drawn);
     }
     schedule(true);
   }
@@ -191,8 +201,17 @@ export function threadView(ctx, input) {
 
   function paintPosts() {
     let i = 0;
+    let skip = Infinity;
+    holding = 0;
     for (const [e, depth, replies, reached] of threadOrder(entries, root, found)) {
       const url = e.p.url;
+      if (depth <= skip) skip = Infinity;
+      // Replies to a post that is held back wait with it. What is on screen stays.
+      if (!nodes.has(url) && (depth > skip || !e.parsed)) {
+        skip = Math.min(skip, depth);
+        holding++;
+        continue;
+      }
       let node = nodes.get(url);
       if (!node) {
         node = document.createElement('li');
@@ -244,17 +263,18 @@ export function threadView(ctx, input) {
         paintPosts();
       }
     });
+    // The thread has loaded once every post in it is drawn.
+    if (thread && !holding && !ready) {
+      ready = true;
+      const btn = $q('.reach-run');
+      btn.disabled = false;
+      btn.onclick = runReach;
+    }
     if (walkStart != null && walkEnd == null && !ac.signal.aborted) schedule();
   }
   function schedule(changed = false) {
     dirty ||= changed;
     if (!ac.signal.aborted) frame ||= requestAnimationFrame(paint);
-  }
-
-  function reachButton() {
-    const btn = $q('.reach-run');
-    btn.disabled = false;
-    btn.onclick = runReach;
   }
 
   async function runReach() {
@@ -336,7 +356,6 @@ export function threadView(ctx, input) {
     if (walkStart != null) walkEnd = mode === 'list' ? (t.strategies.context?.ms ?? 0) + (t.strategies.listed?.ms ?? 0) : t.strategies.walk?.ms ?? performance.now() - walkStart;
     walked = true;
     ctx.setTitle(`Thread on ${new URL(t.root).host}`);
-    reachButton();
     schedule(true);
   }, err => {
     if (ac.signal.aborted) return;
