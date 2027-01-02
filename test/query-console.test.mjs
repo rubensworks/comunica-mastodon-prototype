@@ -50,7 +50,7 @@ test('a view\u2019s client records its queries and the documents they read, also
   assert.equal([...thread.docs.get(mock.dan).tags][0], 'walk');
 });
 
-test('the console queries the documents a view read, each in its own named graph', async t => {
+test('the console runs one federated query over the documents a view read', async t => {
   const mock = await startMockFediverse();
   t.after(mock.close);
   const client = createClient({ proxy: null });
@@ -59,7 +59,8 @@ test('the console queries the documents a view read, each in its own named graph
   const p = await c.profile(`${mock.A}/users/alice`);
   const pg = await c.page((await c.outbox(p.outbox)).first);
   for (const i of pg.items) if (!pg.notes.get(i.object)) await c.note(i.object, { tag: 'boost' });
-  const console_ = createConsole({ triples: client.triples, engine: client.engine, fetcher: client.fetcher });
+  const page = (await c.outbox(p.outbox)).first;
+  const console_ = createConsole({ fetcher: client.fetcher });
   const docs = rdfDocs(trace);
   const before = client.fetcher.log.filter(e => !e.cached).length;
 
@@ -71,11 +72,11 @@ test('the console queries the documents a view read, each in its own named graph
   assert.equal(posts.out.documents, docs.length);
   assert.equal(client.fetcher.log.filter(e => !e.cached).length, before, 'the documents were already read, so no request went out');
 
-  const graphs = await rowsOf(console_, 'SELECT DISTINCT ?doc WHERE { GRAPH ?doc { ?s as:preferredUsername ?u } }', { docs });
-  assert.deepEqual(graphs.rows, [{ doc: `${mock.A}/users/alice` }], 'GRAPH names the document a triple came from');
-  const shared = await rowsOf(console_, 'SELECT * WHERE { GRAPH ?a { ?s ?p ?b } GRAPH ?c { ?t ?q ?b } FILTER(isBlank(?b) && ?a != ?c) }', { docs });
-  assert.equal(shared.out.rows, 0, 'no two documents share a blank node');
-  assert.ok(console_.size > 0);
+  const joined = await rowsOf(console_, 'SELECT ?post ?name WHERE { ?post as:attributedTo ?author ; as:content ?c . ?author as:name ?name FILTER(isIRI(?post)) }', { docs });
+  assert.deepEqual(joined.rows, [{ post: mock.root, name: 'Alice' }], 'a post joins with the name in its author’s document');
+  const path = await rowsOf(console_, `SELECT ?page WHERE { <${mock.A}/users/alice> as:outbox/as:first ?page }`, { docs });
+  assert.deepEqual(path.rows, [{ page }], 'a property path runs across two documents');
+  assert.equal(client.fetcher.log.filter(e => !e.cached).length, before, 'still no request');
 
   const ask = await console_.run(`${PREFIX}ASK { ?s as:name "Alice" }`, { docs });
   assert.deepEqual([ask.type, ask.value], ['boolean', true]);
@@ -83,13 +84,16 @@ test('the console queries the documents a view read, each in its own named graph
   assert.deepEqual([some.rows.length, some.out.truncated], [3, true]);
   await assert.rejects(console_.run('INSERT DATA { <https://a.example/s> <https://a.example/p> "o" }', { docs }), /updates are not allowed/);
   await assert.rejects(console_.run('SELECT WHERE', { docs }));
+  const gone = await rowsOf(console_, 'SELECT ?u WHERE { ?s as:preferredUsername ?u }', { docs: [...docs, `${mock.A}/users/nobody`] });
+  assert.deepEqual(gone.rows, [{ u: 'alice' }], 'a document that fails to load is left out');
+  await assert.rejects(console_.run('SELECT * WHERE { ?s ?p ?o }', { docs: [] }), /no documents/);
 });
 
 test('the console\u2019s link traversal follows the links that match the query, within its budget', async t => {
   const mock = await startMockFediverse();
   t.after(mock.close);
   const client = createClient({ proxy: null });
-  const console_ = createConsole({ triples: client.triples, engine: client.engine, fetcher: client.fetcher });
+  const console_ = createConsole({ fetcher: client.fetcher });
   const replies = await rowsOf(console_, `SELECT ?reply ?parent WHERE { <${mock.root}> (as:replies|as:first|as:next|as:items)+ ?reply . ?reply as:inReplyTo ?parent }`, { mode: 'traversal', seeds: [mock.root] });
   assert.deepEqual(replies.rows.sort((a, b) => (a.reply === mock.bob ? -1 : b.reply === mock.bob ? 1 : 0)), [{ reply: mock.bob, parent: mock.root }, { reply: mock.dan, parent: mock.bob }], 'Dan, whom the root\u2019s server never heard of, too');
   assert.ok(replies.out.followed >= 5 && !replies.out.capped);
@@ -102,7 +106,7 @@ test('the console\u2019s link traversal follows the links that match the query, 
   const ac = new AbortController();
   setTimeout(() => ac.abort(), 300);
   const other = createClient({ proxy: null });
-  const fresh = createConsole({ triples: other.triples, engine: other.engine, fetcher: other.fetcher });
+  const fresh = createConsole({ fetcher: other.fetcher });
   const stopped = await fresh.run(QUERIES.walk(mock.root), { mode: 'traversal', seeds: [mock.root], signal: ac.signal });
   assert.equal(stopped.stopped, true);
   mock.state.delays.delete(mock.dan);

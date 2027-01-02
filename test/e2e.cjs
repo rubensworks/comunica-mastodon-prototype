@@ -149,9 +149,10 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     assert.equal(await requestsNow(), requestsBefore, 'the documents were in the browser already');
     const postsFound = await page.$$eval('.qp-results tbody tr td:first-child a', els => els.map(a => a.title).sort());
     assert.deepEqual(postsFound, [mock.root, mock.dan].sort());
-    await page.selectOption('.qp-examples select', { label: 'Which document said how much' });
-    assert.match(await runConsole(), /^\d+ results/);
-    assert.ok(await page.isVisible(`.qp-results a[title="${alice}"]`), 'each document is a named graph');
+    await page.selectOption('.qp-examples select', { label: 'Posts per author' });
+    assert.match(await runConsole(), /^2 results in .*, no requests to servers\.$/);
+    const authors = await page.$$eval('.qp-results tbody tr td:first-child a', els => els.map(a => a.title).sort());
+    assert.deepEqual(authors, [alice, `${mock.B}/users/dan`].sort(), 'the boosted post\u2019s author, from another server, too');
     await page.fill('.qp-sparql', 'DELETE WHERE { ?s ?p ?o }');
     assert.match(await runConsole(), /updates are not allowed/);
     await page.click('.qpanel [data-tab="queries"]');

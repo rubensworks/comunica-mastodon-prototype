@@ -556,20 +556,10 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     },
   });
 
-  // Every triple in one document, for the query console. Its requests show in the meter, not in any view's trace.
-  async function triples(doc, { signal } = {}) {
-    const tagged = state.fetcher.forTag('console', { signal, priority: 'low' });
-    const fetch = (input, init) => tagged(input, init).catch(error => {
-      engine.invalidateHttpCache(typeof input === 'string' ? input : input.url);
-      throw error;
-    });
-    return serial(doc, async () => (await engine.queryQuads('CONSTRUCT WHERE { ?s ?p ?o }', { ...QUERY_CONTEXT, sources: [doc], fetch })).toArray());
-  }
-
   const scoped = t => createClient({ onQuery, trace: t, shared: state });
 
   return {
-    fetcher, engine, memory, statusOf, routeOf, webfinger, profile, note, notesIn, author, refusedAuthor, members, hashtags, outbox, page, reread, thread, api, replyCount,
-    reactions, activityActor, replyTotal, triples, scoped,
+    fetcher, memory, statusOf, routeOf, webfinger, profile, note, notesIn, author, refusedAuthor, members, hashtags, outbox, page, reread, thread, api, replyCount,
+    reactions, activityActor, replyTotal, scoped,
   };
 }

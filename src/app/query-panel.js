@@ -24,10 +24,10 @@ export const EXAMPLES = [
   ?post as:attributedTo ?author ; as:published ?published .
   FILTER(isIRI(?post))
 } ORDER BY DESC(?published) LIMIT 50` },
-  { title: 'Which document said how much', mode: 'documents', sparql: `${PREFIX}# Each document is a named graph.
-SELECT ?doc (COUNT(*) AS ?triples) WHERE {
-  GRAPH ?doc { ?s ?p ?o }
-} GROUP BY ?doc ORDER BY DESC(?triples)` },
+  { title: 'Posts per author', mode: 'documents', sparql: `${PREFIX}SELECT ?author (COUNT(DISTINCT ?post) AS ?posts) WHERE {
+  ?post as:attributedTo ?author ; as:published ?published .
+  FILTER(isIRI(?post))
+} GROUP BY ?author ORDER BY DESC(?posts)` },
   { title: 'Accounts', mode: 'documents', sparql: `${PREFIX}SELECT ?account ?username ?name WHERE {
   ?account as:preferredUsername ?username .
   OPTIONAL { ?account as:name ?name }
@@ -106,7 +106,7 @@ export function queryPanel({ trace, client, tags = {} }) {
         <textarea class="qp-sparql" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" rows="12" aria-label="SPARQL query"></textarea>
         <fieldset class="qp-mode">
           <legend>Query</legend>
-          <label><input type="radio" name="qp-mode" value="documents" checked> <span><b>The documents this view read</b>, <span class="qp-ndocs"></span>. Each is a named graph, for <code>GRAPH ?doc</code>.</span></label>
+          <label><input type="radio" name="qp-mode" value="documents" checked> <span><b>The documents this view read</b>, <span class="qp-ndocs"></span>, as one federated query over their URLs.</span></label>
           <label><input type="radio" name="qp-mode" value="traversal"> <span><b>Link traversal</b>: start from the documents below and follow the links that match the query\u2019s patterns, up to ${TRAVERSAL_DOCS} documents.</span></label>
           <textarea class="qp-seeds" rows="2" spellcheck="false" aria-label="Documents to start link traversal from, one per line" disabled></textarea>
         </fieldset>
@@ -288,7 +288,7 @@ export function queryPanel({ trace, client, tags = {} }) {
     if (runner) return;
     const ac = new AbortController();
     runner = ac;
-    console_ ??= createConsole({ triples: client.triples, engine: client.engine, fetcher: client.fetcher });
+    console_ ??= createConsole({ fetcher: client.fetcher });
     const m = mode();
     const seeds = seedsEl.value.split(/\s+/).filter(s => /^https?:\/\//.test(s));
     const docs = readable(answers());
@@ -307,11 +307,10 @@ export function queryPanel({ trace, client, tags = {} }) {
     resultsEl.replaceChildren();
     $q('.qp-go').disabled = true;
     $q('.qp-stop').hidden = false;
-    status(m === 'traversal' ? 'Following links\u2026' : 'Reading the documents\u2026');
+    status(m === 'traversal' ? 'Following links\u2026' : 'Querying the documents\u2026');
     try {
       const out = await console_.run(sparqlEl.value, {
         mode: m, docs, seeds, signal: ac.signal,
-        onProgress: (done, total) => status(`Reading the documents: ${done} of ${total}\u2026`),
         onRow: row => {
           if (!head) {
             const vars = Object.keys(row);
