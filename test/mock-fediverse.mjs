@@ -19,6 +19,7 @@ export async function startMockFediverse() {
   const carol = `${C}/users/carol/statuses/3`;
   const dan = `${B}/users/dan/statuses/4`;
   const ctx = `${A}/contexts/1-1`;
+  const gina = `${B}/users/gina`;
   const minute = { [root]: 0, [bob]: 1, [carol]: 2, [dan]: 3 };
   const at = id => `2026-12-01T10:0${minute[id] ?? 0}:00Z`;
   const note = (id, parent, text) => ({
@@ -41,6 +42,18 @@ export async function startMockFediverse() {
     ...actor(A, 'alice', 'Alice', [{ type: 'PropertyValue', name: 'Website', value: '<a href="https://example.org">example.org</a>' }]),
     ...actor(B, 'bob', 'Bob'),
     ...actor(B, 'dan', 'Dan'),
+    ...actor(B, 'gina', 'Gina'),
+    [`${gina}/outbox`]: { '@context': AS, id: `${gina}/outbox`, type: 'OrderedCollection', totalItems: 11, first: `${gina}/outbox?page=true` },
+    [`${gina}/outbox?page=true`]: {
+      '@context': AS, id: `${gina}/outbox?page=true`, type: 'OrderedCollectionPage', partOf: `${gina}/outbox`,
+      orderedItems: [
+        ...Array.from({ length: 10 }, (_, i) => {
+          const post = { id: `${gina}/statuses/${30 - i}`, type: 'Note', attributedTo: gina, content: `<p>Gina's post number ${10 - i}.</p>`, published: `2026-12-20T${19 - i}:00:00Z` };
+          return { id: `${post.id}/activity`, type: 'Create', actor: gina, published: post.published, object: post };
+        }),
+        { id: `${gina}/statuses/20/activity`, type: 'Announce', actor: gina, published: '2026-12-20T09:00:00Z', object: dan },
+      ],
+    },
     [`${A}/users/alice/outbox`]: { '@context': AS, id: `${A}/users/alice/outbox`, type: 'OrderedCollection', totalItems: 2, first: `${A}/users/alice/outbox?page=true` },
     [`${A}/users/alice/outbox?page=true`]: {
       '@context': AS, id: `${A}/users/alice/outbox?page=true`, type: 'OrderedCollectionPage', partOf: `${A}/users/alice/outbox`,
@@ -135,7 +148,7 @@ export async function startMockFediverse() {
   servers[1].on('request', handle('B'));
   servers[2].on('request', handle('C'));
   servers[3].on('request', staticSite({ 'https://static.test': S, 'https://a.test': A, 'https://b.test': B, 'https://c.test': C, '@static.test': `@${hostOf(A)}` }));
-  return { A, B, C, S, root, bob, carol, dan, ctx, state, close: () => Promise.all(servers.map(s => new Promise(r => s.close(r)))) };
+  return { A, B, C, S, root, bob, carol, dan, gina, ctx, state, close: () => Promise.all(servers.map(s => new Promise(r => s.close(r)))) };
 }
 
 const hostOf = url => new URL(url).host;

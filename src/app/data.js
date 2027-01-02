@@ -168,7 +168,8 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
   }
 
   // A profile read with Comunica; when the server refuses unsigned requests, the header comes from its Mastodon API.
-  async function profile(input, { signal } = {}) {
+  // counts: false leaves out the collection totals, which only the profile header shows.
+  async function profile(input, { signal, counts = true } = {}) {
     let url = input;
     const acct = acctOf(input);
     if (!isIri(input)) {
@@ -183,9 +184,9 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
       p.host = new URL(p.actor).host;
       const [fields, posts, followers, following, handle] = await Promise.all([
         select('Read profile fields', Q.fields, url, { tag: 'profile', signal }),
-        p.outbox && select('Count posts', Q.total(p.outbox), p.outbox, { tag: 'counts', signal }),
-        p.followers && select('Count followers', Q.total(p.followers), p.followers, { tag: 'counts', signal }),
-        p.following && select('Count follows', Q.total(p.following), p.following, { tag: 'counts', signal }),
+        counts && p.outbox && select('Count posts', Q.total(p.outbox), p.outbox, { tag: 'counts', signal }),
+        counts && p.followers && select('Count followers', Q.total(p.followers), p.followers, { tag: 'counts', signal }),
+        counts && p.following && select('Count follows', Q.total(p.following), p.following, { tag: 'counts', signal }),
         claimedHandle(p.actor, p.webfinger, { signal }),
       ]);
       p.fields = fields.map(f => ({ name: f.name, value: f.value }));

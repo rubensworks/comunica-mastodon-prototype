@@ -1,4 +1,4 @@
-// A profile: its header, then its outbox page by page; boosts are fetched from the servers they live on.
+// A profile: its header, then its outbox page by page; boosts are fetched from the servers they live on once near the viewport.
 import { esc } from '../ui.js';
 import { ICONS, avatar, bigCount, clean, handle, navLink } from './cards.js';
 import { outboxItem } from './outbox-item.js';
@@ -59,17 +59,15 @@ export function profileView(ctx, input) {
     more.textContent = 'Loading\u2026';
     const pg = await ctx.client.page(url, { signal });
     const list = $q('.timeline');
-    const boosts = [];
     for (const item of pg.items) {
       const li = document.createElement('li');
-      boosts.push(outboxItem(ctx, li, item, item.create && pg.notes.get(item.object), self, signal));
+      outboxItem(ctx, li, item, item.create && pg.notes.get(item.object), self, signal);
       list.append(li);
     }
     next = pg.next;
     more.hidden = !next;
     more.disabled = false;
     more.textContent = 'Show older posts';
-    await Promise.all(boosts);
     loading = false;
   }
 

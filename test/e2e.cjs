@@ -127,6 +127,23 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
     assert.equal(await home.inputValue('#home-input'), ruben, 'the profile is remembered');
     await home.close();
 
+    // On a short screen, a boosted post below the fold is only fetched once its card nears the viewport.
+    const short = await browser.newPage({ viewport: { width: 1280, height: 300 } });
+    short.on('pageerror', e => errors.push(e.message));
+    const asked = [];
+    short.on('request', r => asked.push(decodeURIComponent(r.url())));
+    const danAsked = () => asked.some(u => u.endsWith(mock.dan));
+    await short.goto(`${APP}?profile=${encodeURIComponent(mock.gina)}`);
+    await short.waitForFunction(() => document.querySelectorAll('.profile-view .timeline > li').length === 11, null, { timeout: 30000 });
+    await short.waitForTimeout(1000);
+    const boosted = short.locator('.profile-view .timeline > li').last();
+    assert.match(await boosted.textContent(), /Fetching a boosted post/, 'the boost below the fold waits');
+    assert.ok(!danAsked(), 'and its post is not requested yet');
+    await boosted.scrollIntoViewIfNeeded();
+    await short.waitForFunction(() => document.querySelector('.profile-view .timeline > li:last-child')?.textContent.includes('Dan replies to Bob'), null, { timeout: 15000 });
+    assert.ok(danAsked(), 'scrolling to it fetches it');
+    await short.close();
+
     // Alice's own post opens its thread, read from her server's thread list by default.
     await page.locator('.timeline .status:not(:has(.boosted)) .content').click();
     await page.waitForSelector('.reach-run', { timeout: 60000 });

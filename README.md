@@ -15,7 +15,7 @@ What each view reads, all with Comunica through one shared cache:
 | View | Documents | How |
 | --- | --- | --- |
 | Profile | The actor, its `outbox`, `followers` and `following` collections | Comunica queries; profile fields are `schema:PropertyValue` |
-| Posts | Outbox pages: `Create` activities embed the post, `Announce` (boost) activities only name it | One query per page, plus one query per boosted post on its own server |
+| Posts | Outbox pages: `Create` activities embed the post, `Announce` (boost) activities only name it | One query per page, plus one query per boosted post on its own server once its card nears the screen |
 | Home | The profile's `following` collection, then each followed actor, its outbox and outbox pages | One query per document; the outboxes are merged in the client |
 | Thread | The post and its ancestors, then the root server's thread list if it has one, otherwise every `replies` collection across servers | Comunica for the list and for each listed post on its own server; Comunica link traversal otherwise. Streamed: each reply shows as soon as its document arrives, with the time it took |
 
@@ -26,13 +26,13 @@ Some things the client cannot read anonymously, and it says so on the page:
 - mastodon.social and a few others answer HTTP 401 to unsigned requests for actor documents. The profile header then comes from the server's Mastodon API (`/api/v1/accounts/lookup`), labelled as such; the posts are still read with Comunica.
 - Servers with authorized fetch (infosec.exchange, GoToSocial by default) also refuse outboxes and posts. Boosts of such posts show as unreadable.
 
-Boosts are read with one Comunica query per boosted post rather than with link traversal: traversal would also follow the links inside each boosted post (activities, collections), which costs requests without adding anything to the timeline.
+Boosts are read with one Comunica query per boosted post rather than with link traversal: traversal would also follow the links inside each boosted post (activities, collections), which costs requests without adding anything to the timeline. A boosted post is only fetched once its card comes within half a screen of the viewport.
 
 ## Home timeline
 
 Enter a profile link or `@user@server` under **Read your home timeline** on the landing page, which remembers it on this device, or click **Home timeline** on any profile. The client reads the profile's `following` collection page by page, then the outbox of each followed account and of the profile itself, and merges them newest first. There is no sign-in: most servers publish whom an account follows, and each post comes from its own server.
 
-A post only shows once no outbox can still hold a newer unread post. The outbox whose oldest read post is the newest sets that horizon, and the client reads its next page until 20 posts are final; **Show older posts** asks for 20 more. An outbox that arrives late inserts its posts in place and pushes the oldest off the end, so posts do not vanish from the middle of the list. Accounts start as soon as their page of the following list arrives, at low priority, so the pages that fill the visible timeline go first.
+A post only shows once no outbox can still hold a newer unread post. The outbox whose oldest read post is the newest sets that horizon, and the client reads its next page until 10 posts are final. Scrolling near the end of the list shows 10 more, as does **Show older posts**. An outbox that arrives late inserts its posts in place and pushes the oldest off the end, so posts do not vanish from the middle of the list. Accounts start as soon as their page of the following list arrives, at low priority, so the pages that fill the visible timeline go first.
 
 Measured on 2027-01-01 through the local proxy:
 

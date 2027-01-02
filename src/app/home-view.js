@@ -4,7 +4,7 @@ import { createTimeline } from '../core/timeline.js';
 import { handle, navLink } from './cards.js';
 import { outboxItem } from './outbox-item.js';
 
-const PAGE = 20;
+const PAGE = 10;
 const MAX_PAGES = 50;
 const MAX_EMPTY_PAGES = 3;
 const why = status => (status === 401 || status === 403 ? 'only answers signed requests'
@@ -85,6 +85,7 @@ export function homeView(ctx, input) {
       gone.remove();
     }
     $q('.more').hidden = visible.length <= target && timeline.limiting() === null;
+    grow();
   }
 
   async function readPage(actor, url, priority) {
@@ -157,8 +158,28 @@ export function homeView(ctx, input) {
     fill();
   };
 
+  // Scrolling near the end of a full list shows more posts; observing again reports whether the end is still near.
+  const end = $q('.more-box');
+  let nearEnd = false;
+  const endObserver = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(([e]) => {
+    nearEnd = e.isIntersecting;
+    grow();
+  }, { rootMargin: '100% 0px' });
+  endObserver?.observe(end);
+  signal.addEventListener('abort', () => endObserver?.disconnect(), { once: true });
+  function grow() {
+    if (!nearEnd || signal.aborted || $q('.timeline').children.length < target) return;
+    if (timeline.visible().length <= target && timeline.limiting() === null) return;
+    nearEnd = false;
+    target += PAGE;
+    render();
+    fill();
+    endObserver.unobserve(end);
+    endObserver.observe(end);
+  }
+
   (async () => {
-    const p = await ctx.client.profile(input, { signal });
+    const p = await ctx.client.profile(input, { signal, counts: false });
     me = { actor: p.actor, name: p.name, username: p.username, icon: p.icon, handle: p.handle, outbox: p.outbox };
     ctx.setTitle(`Home of ${p.name || handle(p.actor, p)}`);
     infos.set(me.actor, me);

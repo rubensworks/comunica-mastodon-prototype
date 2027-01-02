@@ -1,5 +1,6 @@
-// One outbox item as a card: an embedded post at once, a boosted or linked post once its own server answers.
+// One outbox item as a card: an embedded post at once, a boosted or linked post once its card nears the viewport.
 import { loadingCard, statusCard, unreadableCard } from './cards.js';
+import { whenNear } from './near.js';
 
 export function outboxItem(ctx, li, item, note, by, signal) {
   const boostedBy = item.boost ? by : undefined;
@@ -11,7 +12,8 @@ export function outboxItem(ctx, li, item, note, by, signal) {
   };
   if (note) return Promise.resolve(show(note));
   li.innerHTML = loadingCard(`Fetching ${item.boost ? 'a boosted post' : 'a post'} from ${new URL(item.object).host}\u2026`);
-  return ctx.client.note(item.object, { tag: item.boost ? 'boost' : 'outbox', signal })
+  return whenNear(li, signal)
+    .then(() => ctx.client.note(item.object, { tag: item.boost ? 'boost' : 'outbox', signal }))
     .then(n => (n.author ? show(n) : (li.innerHTML = unreadableCard(item.object, n.status, boostedBy))))
-    .catch(() => { li.innerHTML = unreadableCard(item.object, ctx.client.statusOf(item.object), boostedBy); });
+    .catch(() => { if (!signal.aborted) li.innerHTML = unreadableCard(item.object, ctx.client.statusOf(item.object), boostedBy); });
 }
