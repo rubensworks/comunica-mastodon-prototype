@@ -20,6 +20,7 @@ export function oneAtATimePerSource() {
 import { CONTEXTS } from './contexts.js';
 
 const bundledContext = url => CONTEXTS[url.replace(/^http:/, 'https:').replace(/#.*$/, '')];
+export const isBundledContext = url => Boolean(bundledContext(url));
 // Statuses that say something about the document itself, so asking again soon would not change them.
 const CACHEABLE = new Set([200, 401, 403, 404, 410]);
 

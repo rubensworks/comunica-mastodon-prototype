@@ -120,6 +120,50 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     assert.ok(await page.isVisible('.activity .queries >> text=Read profile'), 'the activity panel lists the queries');
     await shot(page, 'e2e-profile');
 
+    // The queries behind the view, the documents it read, and a console over them. Nothing of it loads before it opens.
+    const loaded = () => page.evaluate(() => performance.getEntriesByType('resource').filter(e => e.name.includes('query-panel')).length);
+    assert.equal(await loaded(), 0, 'the query panel is not loaded before it opens');
+    await page.click('.col-head .view-queries');
+    await page.waitForSelector('.qpanel[open] .qp-queries li');
+    assert.equal(await loaded(), 1);
+    assert.match(await text(page, '.qp-sum'), /^\d+ queries over \d+ documents from 2 servers, all read by your browser\.$/);
+    const fieldsQuery = page.locator('.qp-queries li', { hasText: 'Read profile fields' });
+    await fieldsQuery.locator('summary').click();
+    assert.match(await fieldsQuery.locator('pre code').textContent(), /schema:PropertyValue/, 'each query shows its SPARQL');
+    assert.match(await fieldsQuery.locator('.qp-over').textContent(), new RegExp(`Over ${alice}\\.`), 'and the document it ran over');
+    await page.click('.qpanel [data-tab="docs"]');
+    await page.waitForSelector('.qp-docs li');
+    const docRows = await page.$$eval('.qp-docs li', els => els.map(e => [...e.children].map(c => c.textContent.trim()).join(' ').replace(/\s+/g, ' ')));
+    assert.ok(docRows.includes('200 /users/alice Profile'), `the actor, read directly (${docRows.join(' | ')})`);
+    assert.ok(docRows.some(r => r.startsWith('200 /users/alice/outbox?page=true via proxy Posts')), `the outbox page, through the proxy (${docRows.join(' | ')})`);
+    assert.ok(docRows.some(r => r.startsWith('200 /users/dan/statuses/4 via proxy Boosted post')), `the boosted post, from its own server (${docRows.join(' | ')})`);
+    await page.click('.qpanel [data-tab="console"]');
+    const requestsNow = () => page.evaluate(() => Number(document.querySelector('.meter [data-m="requests"]').textContent));
+    const requestsBefore = await requestsNow();
+    const runConsole = async () => {
+      await page.click('.qp-go');
+      await page.waitForFunction(() => !document.querySelector('.qp-go').disabled && document.querySelector('.qp-status').textContent, null, { timeout: 60000 });
+      return text(page, '.qp-status');
+    };
+    assert.match(await runConsole(), /^2 results in \d+ ms, over \d+ documents, no requests to servers\.$/);
+    assert.equal(await requestsNow(), requestsBefore, 'the documents were in the browser already');
+    const postsFound = await page.$$eval('.qp-results tbody tr td:first-child a', els => els.map(a => a.title).sort());
+    assert.deepEqual(postsFound, [mock.root, mock.dan].sort());
+    await page.selectOption('.qp-examples select', { label: 'Which document said how much' });
+    assert.match(await runConsole(), /^\d+ results/);
+    assert.ok(await page.isVisible(`.qp-results a[title="${alice}"]`), 'each document is a named graph');
+    await page.fill('.qp-sparql', 'DELETE WHERE { ?s ?p ?o }');
+    assert.match(await runConsole(), /updates are not allowed/);
+    await page.click('.qpanel [data-tab="queries"]');
+    await page.locator('.qp-queries li', { hasText: 'Read posts in page' }).locator('summary').click();
+    await page.locator('.qp-queries li', { hasText: 'Read posts in page' }).locator('.qp-edit').click();
+    assert.ok(await page.isVisible('.qpanel [data-pane="console"]'), 'a query opens in the console');
+    assert.match(await page.inputValue('.qp-sparql'), /as:attributedTo \?author/);
+    assert.match(await runConsole(), /^\d+ results/);
+    await shot(page, 'e2e-queries');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.qpanel', { state: 'detached' });
+
     // A home timeline from a static profile: its own posts and those of the accounts it follows, merged by date.
     const ruben = `${mock.S}/ap/ruben`;
     const home = await newPage();
@@ -406,6 +450,25 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     assert.ok(await page.isVisible('.thread .status >> text=Dan replies to Bob'), 'Dan, who never reached Alice\u2019s server, appears');
     assert.equal(await count(page, '.thread .status.missing'), 1, 'only Carol is greyed out');
     await shot(page, 'e2e-thread');
+
+    // The thread's own queries, and link traversal from its root in the console.
+    await page.click('.col-head .view-queries');
+    await page.waitForSelector('.qpanel[open] .qp-queries li');
+    assert.ok(await page.isVisible('.qp-queries li >> text=Reply walk (link traversal)'));
+    assert.match(await text(page, '.qp-queries li:has-text("Reply walk") .qn'), /^link traversal/);
+    await page.click('.qpanel [data-tab="docs"]');
+    await page.waitForSelector('.qp-docs li');
+    const threadDocs = await page.$$eval('.qp-docs li', els => els.map(e => [...e.children].map(c => c.textContent.trim()).join(' ').replace(/\s+/g, ' ')));
+    assert.ok(threadDocs.some(r => /^401 \/users\/carol\/statuses\/3 via proxy .*Listed post/.test(r)), `a refused document (${threadDocs.join(' | ')})`);
+    await page.click('.qpanel [data-tab="console"]');
+    assert.equal(await page.inputValue('.qp-seeds'), mock.root, 'link traversal starts from the thread\u2019s root');
+    await page.selectOption('.qp-examples select', { label: 'Replies to a post (link traversal)' });
+    assert.ok(await page.isChecked('input[name="qp-mode"][value="traversal"]'));
+    assert.match(await runConsole(), /^2 results in .*, link traversal followed \d+ documents, /);
+    const walked = await page.$$eval('.qp-results tbody tr td:first-child a', els => els.map(a => a.title).sort());
+    assert.deepEqual(walked, [mock.bob, mock.dan].sort());
+    await page.click('.qp-close');
+    await page.waitForSelector('.qpanel', { state: 'detached' });
 
     // A reply read on the way up counts as read.
     const tab = await newPage();

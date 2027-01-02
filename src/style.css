@@ -360,6 +360,56 @@ button.ghost-btn { min-height: 0; font: 500 14px Geist, system-ui, sans-serif; l
 .thread-view .new-posts { top: calc(var(--bar-h) + var(--col-h) + var(--stuck, 0px) + 29px); }
 .thread-wait[hidden] { display: none; }
 
+/* The queries behind a view, and the query console. */
+.col-head .view-queries { margin-left: auto; flex: none; min-height: 38px; padding: 0 10px; background: transparent; color: var(--ink); border-color: var(--line); display: inline-flex; align-items: center; gap: 6px; }
+.act-view-queries { min-height: 36px; padding: 0 12px; font-size: 13px; margin: 0 0 6px; }
+.qpanel { width: min(1040px, calc(100vw - 32px)); height: min(900px, calc(100dvh - 32px)); max-width: none; max-height: none; padding: 0; border: 0; border-radius: 14px; background: var(--card); color: var(--ink); box-shadow: 0 24px 60px -20px #000c; font-size: 14px; }
+.qpanel[open] { display: flex; flex-direction: column; }
+.qpanel::backdrop { background: #0009; }
+.qp-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 16px 20px 8px; }
+.qp-head h2 { font-size: 20px; margin: 0; }
+.qp-sum { margin: 4px 0 0; color: var(--muted); }
+.qp-close { min-height: 38px; flex: none; }
+.qp-tabs { display: flex; gap: 4px; padding: 0 20px; border-bottom: 1px solid var(--line); }
+.qp-tabs button { background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent; border-radius: 0; min-height: 42px; padding: 0 12px; }
+.qp-tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--acc); }
+.qp-count { font: 12px "Geist Mono", ui-monospace, monospace; margin-left: 2px; }
+.qp-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 20px 24px; overscroll-behavior: contain; }
+.qp-lede { color: var(--muted); font-size: 13px; margin: 0 0 12px; max-width: 75ch; }
+.qp-empty { color: var(--muted); }
+.qp-actions { display: flex; gap: 8px; margin: 2px 0 8px; }
+.qp-actions button { min-height: 32px; padding: 0 10px; font-size: 13px; }
+.qp-over { color: var(--muted); font-size: 12.5px; margin: 0 0 10px; overflow-wrap: anywhere; }
+.qp-over code { font-size: 12px; }
+.qp-docs h3 { font-size: 14px; margin: 14px 0 2px; }
+.qp-docs .requests li { grid-template-columns: 3.1em minmax(0, 1fr) auto; animation: none; }
+.qp-docs .where { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; font: 12px "Geist Mono", ui-monospace, monospace; color: var(--ink); }
+.qp-docs .tag { grid-row: 1; }
+.qp-docs .kept .st { background: var(--alt); color: var(--muted); }
+.qp-examples { margin-bottom: 8px; }
+.qp-examples label { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
+.qp-examples select { font: inherit; color: var(--ink); min-height: 34px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); }
+.qp-sparql, .qp-seeds { display: block; width: 100%; box-sizing: border-box; font: 13px/1.5 "Geist Mono", ui-monospace, monospace; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--alt); color: var(--ink); resize: vertical; tab-size: 2; }
+.qp-mode { border: 0; padding: 0; margin: 10px 0; display: grid; gap: 6px; }
+.qp-mode legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.qp-mode label { display: flex; gap: 8px; align-items: baseline; }
+.qp-mode input[type="radio"] { width: auto; min-height: 0; margin: 0; accent-color: var(--acc); }
+.qp-seeds { margin-left: 22px; width: calc(100% - 22px); font-size: 12px; }
+.qp-seeds:disabled { opacity: .55; }
+.qp-run { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.qp-run button { min-height: 40px; }
+.qp-status { margin: 0; color: var(--muted); }
+.qp-status.error { color: var(--acc); white-space: pre-wrap; font: 12.5px "Geist Mono", ui-monospace, monospace; }
+.qp-results { margin-top: 12px; overflow: auto; }
+.qp-results table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.qp-results th, .qp-results td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.qp-results th { font: 500 12px "Geist Mono", ui-monospace, monospace; color: var(--muted); position: sticky; top: 0; background: var(--card); }
+.qp-results td { max-width: 420px; overflow-wrap: anywhere; }
+.qp-results td a { color: var(--link); text-decoration: none; font-family: "Geist Mono", ui-monospace, monospace; }
+.qp-results .lit { display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.qp-results small, .qp-results .bnode { color: var(--muted); font-family: "Geist Mono", ui-monospace, monospace; }
+.qp-results small { margin-left: 4px; }
+.qp-bool { font: 600 18px "Geist Mono", ui-monospace, monospace; }
 @media (max-width: 1100px) {
   .app-body { grid-template-columns: minmax(0, 640px); }
   .activity { position: fixed; top: var(--bar-h); right: 0; bottom: 0; width: min(420px, 100vw); max-height: none; border-radius: 0; z-index: 20; transform: translateX(100%); visibility: hidden; transition: transform .25s ease, visibility .25s; box-shadow: -12px 0 30px -12px #0008; }
@@ -368,6 +418,10 @@ button.ghost-btn { min-height: 0; font: 500 14px Geist, system-ui, sans-serif; l
 }
 @media (max-width: 760px) {
   .app { --bar-h: 56px; }
+  .qpanel { width: 100vw; height: 100dvh; border-radius: 0; }
+  .qp-head, .qp-body { padding-inline: 14px; }
+  .qp-tabs { padding-inline: 8px; }
+  .col-head .view-queries span { display: none; }
   .app-bar { gap: 8px; padding: 6px 8px; }
   .app-title { display: none; }
   .app-bar { grid-template-columns: auto minmax(0, 1fr); }

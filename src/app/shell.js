@@ -6,12 +6,14 @@ import { homeView } from './home-view.js';
 import { profileView } from './profile-view.js';
 import { threadView } from './thread-view.js';
 import { toggleWho } from './who-list.js';
+import { createTrace } from '../core/trace.js';
 
 const TAGS = {
   walk: 'Reply walk', root: 'Thread root', post: 'Post', profile: 'Profile', counts: 'Counts', outbox: 'Posts', boost: 'Boosted post',
   author: 'Author', followed: 'Followed account', following: 'Following list', webfinger: 'WebFinger', listed: 'Listed post', 'api-fallback': 'Mastodon API', 'reply-count': 'Reply count (API)', context: 'Thread list', 'origin-api': 'Reachability', home: 'Your server', probe: 'Reachability',
-  refresh: 'New posts check', replies: 'Reply count', reactions: 'Likes and boosts',
+  refresh: 'New posts check', replies: 'Reply count', reactions: 'Likes and boosts', console: 'Query console',
 };
+const CODE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8.6 16.6 4 12l4.6-4.6L7.2 6l-6 6 6 6 1.4-1.4zm6.8 0L20 12l-4.6-4.6L16.8 6l6 6-6 6-1.4-1.4z"/></svg>';
 const SPARK_BUCKETS = 30;
 const SPARK_MS = 400;
 const MAX_ROWS = 200;
@@ -36,6 +38,7 @@ export function createApp(el, { getProxy, getSession, onExit, follows }) {
       <div class="col-head">
         <button type="button" class="back" hidden>${ICONS.back}<span>Back</span></button>
         <h1 class="col-title"></h1>
+        <button type="button" class="view-queries" aria-haspopup="dialog" title="The SPARQL queries behind this view, the documents it read, and a console to query them" hidden>${CODE_ICON}<span>Queries</span></button>
       </div>
       <div class="views"></div>
     </main>
@@ -50,7 +53,8 @@ export function createApp(el, { getProxy, getSession, onExit, follows }) {
         <div><dt>Per second</dt><dd data-m="rate">0</dd></div>
         <div><dt>From cache</dt><dd data-m="cached">0</dd></div>
       </dl>
-      <h3>Comunica queries</h3>
+      <h3>Comunica queries <span class="muted">all views</span></h3>
+      <button type="button" class="ghost act-view-queries" hidden>Queries behind this view, and a console</button>
       <ul class="queries"></ul>
       <h3>Requests <span class="muted">newest first</span></h3>
       <ol class="requests"></ol>
@@ -169,6 +173,19 @@ export function createApp(el, { getProxy, getSession, onExit, follows }) {
   $q('.exit').onclick = () => onExit();
   $q('.back').onclick = () => history.back();
 
+  // The query panel is loaded on the first open, and is drawn only while open.
+  async function openPanel() {
+    const view = current;
+    if (!view) return;
+    const { queryPanel } = await import('./query-panel.js');
+    if (view !== current) return;
+    toggleActivity(false);
+    view.panel ??= queryPanel({ trace: view.trace, client, tags: TAGS });
+    view.panel.open(el);
+  }
+  $q('.view-queries').onclick = openPanel;
+  $q('.act-view-queries').onclick = openPanel;
+
   // Views.
   function setTitle(view, text) {
     view.title = text;
@@ -195,6 +212,7 @@ export function createApp(el, { getProxy, getSession, onExit, follows }) {
 
   function leave() {
     if (!current) return;
+    current.panel?.close();
     current.scrollY = scrollY;
     if (!current.done()) {
       current.dispose();
@@ -212,8 +230,9 @@ export function createApp(el, { getProxy, getSession, onExit, follows }) {
     const reused = !!view;
     if (!view) {
       let early = '';
+      const trace = createTrace();
       const ctx = {
-        client, session: getSession(), follows, navigate, replace,
+        client: client.scoped(trace), session: getSession(), follows, navigate, replace,
         reload: () => {
           views.get(key)?.dispose();
           views.delete(key);
@@ -224,6 +243,13 @@ export function createApp(el, { getProxy, getSession, onExit, follows }) {
       view = ({ post: threadView, home: homeView }[kind] ?? profileView)(ctx, url);
       view.title ??= early;
       view.key = key;
+      view.trace = trace;
+      view.client = ctx.client;
+      const dispose = view.dispose;
+      view.dispose = () => {
+        view.panel?.close();
+        dispose();
+      };
       views.set(key, view);
       if (views.size > KEEP_VIEWS) {
         const [oldest] = views.values();
@@ -235,6 +261,8 @@ export function createApp(el, { getProxy, getSession, onExit, follows }) {
     viewsEl.replaceChildren(view.el);
     setTitle(view, view.title ?? '');
     $q('.back').hidden = !(history.state?.depth > 0);
+    $q('.view-queries').hidden = false;
+    $q('.act-view-queries').hidden = false;
     scrollTo(0, reused && fromHistory ? view.scrollY ?? 0 : 0);
     schedule();
   }
@@ -251,7 +279,7 @@ export function createApp(el, { getProxy, getSession, onExit, follows }) {
   el.addEventListener('click', e => {
     const who = e.target.closest('button[data-who]');
     if (who) {
-      toggleWho(client, who);
+      toggleWho(current?.client ?? client, who);
       return;
     }
     const reveal = e.target.closest('.reveal');
@@ -284,6 +312,8 @@ export function createApp(el, { getProxy, getSession, onExit, follows }) {
       viewsEl.innerHTML = html;
       $q('.col-title').textContent = '';
       $q('.back').hidden = true;
+      $q('.view-queries').hidden = true;
+      $q('.act-view-queries').hidden = true;
     },
     hide() {
       leave();

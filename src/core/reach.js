@@ -81,7 +81,7 @@ export async function walkThread(input, opts = {}) {
   let tagged = (tag, options = {}) => fetcher.forTag(tag, { ...options, signal });
   const track = opts.onQuery ?? (() => () => {});
   const ask = async (label, query, sources, fetch) => {
-    const done = track(label, query);
+    const done = track(label, query, sources);
     let rows = [];
     try {
       rows = await serial(sources.join(' '), () => select(base, query, sources, fetch));
@@ -204,7 +204,7 @@ export async function walkThread(input, opts = {}) {
     if (rootInfo.status !== 200) return { available: false, reason: `Root post answered HTTP ${rootInfo.status}` };
     const t0 = Date.now();
     const traversal = new TraversalEngine();
-    const walkDone = track('Reply walk (link traversal)', QUERIES.walk(root));
+    const walkDone = track('Reply walk (link traversal)', QUERIES.walk(root), [root], { traversal: true });
     let rows = 0;
     const stream = await traversal.queryBindings(QUERIES.walk(root), { ...QUERY_CONTEXT, sources: [root], fetch: tagged('walk') });
     // A reply counts once its inReplyTo arrives; content and published may come just before or after it.

@@ -23,6 +23,14 @@ What each view reads, all with Comunica through one shared cache:
 
 The bar at the top shows what Comunica is doing: requests made, requests in flight, servers contacted, requests per second and a short history. Clicking it opens **Under the hood**, with each Comunica query (and its SPARQL), how often it ran and how many results it gave, plus the latest requests with their status and timing. On wide screens that panel stays open beside the column.
 
+**Queries** at the top of each view opens the queries behind it:
+
+- **Queries**: each Comunica query the view ran, grouped by what it is for, with its SPARQL, how often it ran, how many results it gave, and the documents it ran over. Queries answered from memory, such as an author another view already read, are counted apart.
+- **Documents**: every document the view read, per server, with its status, whether it came directly, through the proxy or from the cache, and what it was read for. Answers from Mastodon's API and WebFinger are listed too, marked as plain JSON, since they are not RDF.
+- **Console**: SPARQL over the documents the view read, each in a named graph of its own (so `GRAPH ?doc` says which document said what, and the default graph is their union). The documents are already in the browser, so this usually makes no requests. **Link traversal** instead runs the query with Comunica link traversal from the documents you name, by default the first one the view read, and follows the links in triples that match the query's patterns, up to 200 documents or a minute. A few examples are built in, and any query of the view opens in the console with **Edit in console**. Updates are refused.
+
+The panel makes no requests and draws nothing until it is opened: each view only records the labels and SPARQL of its queries and the addresses of its documents, the panel's code loads on the first open, and it draws only while open. Closing it stops a running console query.
+
 Some things the client cannot read anonymously, and it says so on the page:
 
 - mastodon.social and a few others answer HTTP 401 to unsigned requests for actor documents. The profile header then comes from the server's Mastodon API (`/api/v1/accounts/lookup`, or `/api/v1/accounts/<id>` for actor URLs such as `/ap/users/<id>` that hold no username), labelled as such; the posts are still read with Comunica.
@@ -163,7 +171,7 @@ Signing in is optional. The page registers an app on your server with the scopes
 npm run dev       # Vite dev server on :5173; also run `npm run proxy`
                   # and paste http://localhost:8787/proxy?url= as the proxy URL
 npm test          # core logic against a mock fediverse, and the proxy
-npm run build && npm run e2e   # Playwright: profiles, boosts, threads, reachability, back and exit, sign-in, no proxy
+npm run build && npm run e2e   # Playwright: profiles, boosts, threads, reachability, the query panel, back and exit, sign-in, no proxy
 ```
 
 `npm run e2e` takes `XRAY_REAL=1`, which also opens an example thread and profile on the real fediverse, and `SHOTS=<dir>`, which saves screenshots.
@@ -175,7 +183,7 @@ npm run build && npm run e2e   # Playwright: profiles, boosts, threads, reachabi
 Things this prototype ran into:
 
 - In browsers, Comunica cuts its `Accept` header to 128 bytes (`maxAcceptHeaderLengthBrowser`) and ends it with `*/*;q=0.1`. Rails treats any `Accept` header containing `, */*` as a browser and serves HTML, so Mastodon returns its web page instead of ActivityStreams. `src/core/fetcher.js` replaces the header with `application/activity+json` for document requests.
-- In link traversal 0.8.0 with current base packages, the nested path `(as:replies/as:first/as:next*/as:items)+` fails with "operation type nodes", because link traversal's config predates base's `actor-query-operation-nodes`. The client uses the alternative path above. A fix is on the `claude/mastodon-traversal-fixes` branch of comunica-feature-link-traversal.
+- In link traversal 0.8.0 with current base packages, the nested path `(as:replies/as:first/as:next*/as:items)+` fails with "operation type nodes", because link traversal's config predates base's `actor-query-operation-nodes`. The client uses the alternative path above. A fix is on the `claude/mastodon-traversal-fixes` branch of comunica-feature-link-traversal. The query console's link traversal runs into the same error for a `*` or `?` path between two variables, and says so.
 - Two things stopped the original walk query (the path joined with `?reply as:inReplyTo ?parent`) from streaming; it emitted every result only once the traversal had ended:
   - `PathVariableObjectIterator` keeps at most 16 sub-operations open, and under traversal none of them end until the traversal does. Fixed on the `claude/loving-knuth-bxoft8` branch of comunica/comunica: no cap when the `traverse` flag is set.
   - The planner picks nested-loop joins (their cost model says `blockingItems: 0`), but under traversal each left binding's pass over the right side only ends with the traversal, and later results queue behind it.

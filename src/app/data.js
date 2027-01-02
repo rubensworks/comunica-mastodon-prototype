@@ -1,9 +1,10 @@
 // Everything the client shows is read here: Comunica queries over ActivityPub documents, through one cached fetcher.
 import { QueryEngine } from '@comunica/query-sparql';
-import { createFetcher, QUERY_CONTEXT, AP_ACCEPT, oneAtATimePerSource } from '../core/fetcher.js';
+import { createFetcher, QUERY_CONTEXT, AP_ACCEPT, oneAtATimePerSource, isBundledContext } from '../core/fetcher.js';
 import { walkThread } from '../core/reach.js';
 import { serverGate } from '../core/server-gate.js';
 import { accountMemory, keptInfo } from '../core/account-memory.js';
+import { tracedFetcher } from '../core/trace.js';
 
 const PREFIX = `PREFIX as: <https://www.w3.org/ns/activitystreams#>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
@@ -129,13 +130,21 @@ const browserStorage = () => {
 };
 
 // memory: what is known about accounts, kept for a day and shared by every view.
-export function createClient({ proxy, onRequest = () => {}, onQuery = () => () => {}, memory = accountMemory(browserStorage()) }) {
-  const fetcher = createFetcher({ proxy, cache: true, onRequest, perHost: 2, maxActive: 8 });
-  const engine = new QueryEngine();
-  const serial = oneAtATimePerSource();
-  const authors = new Map();
-  // A server that refuses unsigned requests for one actor refuses them for all.
-  const actorGate = serverGate(1);
+// scoped(trace) gives a view the same client, with its queries and documents recorded in its trace.
+export function createClient({ proxy, onRequest = () => {}, onQuery = () => () => {}, memory: ownMemory = null, trace = null, shared = null }) {
+  const state = shared ?? {
+    fetcher: createFetcher({ proxy, cache: true, onRequest, perHost: 2, maxActive: 8 }),
+    engine: new QueryEngine(), serial: oneAtATimePerSource(), memory: ownMemory ?? accountMemory(browserStorage()),
+    authors: new Map(), handles: new Map(), digests: new Map(), replyCounts: new Map(),
+    // A server that refuses unsigned requests for one actor refuses them for all.
+    actorGate: serverGate(1), replyGate: serverGate(1),
+  };
+  const { engine, serial, memory, authors, handles, digests, replyCounts, actorGate, replyGate } = state;
+  const fetcher = trace ? tracedFetcher(state.fetcher, trace, { bundled: isBundledContext }) : state.fetcher;
+  const track = !trace ? onQuery : (label, sparql, sources, options) => {
+    const done = [onQuery(label, sparql), trace.query(label, sparql, sources, options)];
+    return n => done.forEach(fn => fn(n));
+  };
 
   const statusOf = url => {
     for (let i = fetcher.log.length - 1; i >= 0; i--) if (fetcher.log[i].url === url) return fetcher.log[i].status;
@@ -146,10 +155,9 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     for (let i = fetcher.log.length - 1; i >= 0; i--) if (fetcher.log[i].url === url && fetcher.log[i].status > 0) return fetcher.log[i].route;
     return null;
   };
-  const handles = new Map();
 
   async function select(label, sparql, source, { tag, signal, priority } = {}) {
-    const done = onQuery(label, sparql);
+    const done = track(label, sparql, [source], { tag });
     let rows = [];
     try {
       const tagged = fetcher.forTag(tag, { signal, priority });
@@ -189,8 +197,9 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     const u = new URL(actor);
     if (domain.toLowerCase() === u.host.toLowerCase()) return Promise.resolve(found);
     const key = `${actor} ${found}`;
+    const lookup = `${u.protocol}//${domain}/.well-known/webfinger?resource=${encodeURIComponent(`acct:${user}@${domain}`)}`;
+    trace?.doc(lookup, { tag: 'webfinger', kind: 'json' });
     if (!handles.has(key)) {
-      const lookup = `${u.protocol}//${domain}/.well-known/webfinger?resource=${encodeURIComponent(`acct:${user}@${domain}`)}`;
       handles.set(key, fetcher.forTag('webfinger', { signal })(lookup, { headers: { accept: 'application/jrd+json' } })
         .then(res => (res.ok ? res.json() : null))
         .then(jrd => (jrd?.links?.some(l => l.rel === 'self' && l.href === actor) ? found : null))
@@ -373,8 +382,6 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
   // `more` says that the collection goes on. Mastodon embeds a first page with the replies of the author, continues
   // them on a second page, which is often empty, and then links to a page of up to 60 replies of others.
   // A server that refused one such read is not asked again.
-  const replyCounts = new Map();
-  const replyGate = serverGate(1);
   function replyTotal(n, { signal, pages = 2 } = {}) {
     if (n.replyCount) return Promise.resolve(n.replyCount);
     if (!isIri(n.repliesAt)) return Promise.resolve(null);
@@ -423,6 +430,8 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
         if (info && !memory.get(url)) memory.set(url, { info: keptInfo(info) });
         return info;
       })().catch(() => null));
+    } else {
+      trace?.reuse('Read author', Q.actor, url, { tag });
     }
     return authors.get(url);
   }
@@ -492,7 +501,6 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
 
   // Reads a document again from its server, through the browser's cache, so that servers with validators can answer 304.
   // Whether it changed since it was last read; if so, the next query over it reads the new version.
-  const digests = new Map();
   async function reread(url, { signal, priority = 'low' } = {}) {
     if (!digests.has(url)) {
       const last = await fetcher.stored(url);
@@ -507,7 +515,29 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     return changed;
   }
 
-  const thread = (url, opts) => walkThread(url, { ...opts, fetcher, onQuery });
+  // A thread is about its root, which may not be the post it was opened at.
+  const thread = (url, opts = {}) => walkThread(url, {
+    ...opts, fetcher, onQuery: track,
+    onRoot: (...args) => {
+      if (trace) trace.start = args[0].url;
+      opts.onRoot?.(...args);
+    },
+  });
 
-  return { fetcher, memory, statusOf, routeOf, webfinger, profile, note, notesIn, author, refusedAuthor, members, outbox, page, reread, thread, api, replyCount, reactions, activityActor, replyTotal };
+  // Every triple in one document, for the query console. Its requests show in the meter, not in any view's trace.
+  async function triples(doc, { signal } = {}) {
+    const tagged = state.fetcher.forTag('console', { signal, priority: 'low' });
+    const fetch = (input, init) => tagged(input, init).catch(error => {
+      engine.invalidateHttpCache(typeof input === 'string' ? input : input.url);
+      throw error;
+    });
+    return serial(doc, async () => (await engine.queryQuads('CONSTRUCT WHERE { ?s ?p ?o }', { ...QUERY_CONTEXT, sources: [doc], fetch })).toArray());
+  }
+
+  const scoped = t => createClient({ onQuery, trace: t, shared: state });
+
+  return {
+    fetcher, engine, memory, statusOf, routeOf, webfinger, profile, note, notesIn, author, refusedAuthor, members, outbox, page, reread, thread, api, replyCount,
+    reactions, activityActor, replyTotal, triples, scoped,
+  };
 }
