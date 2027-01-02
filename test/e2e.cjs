@@ -158,6 +158,14 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
     await boosted.scrollIntoViewIfNeeded();
     await short.waitForFunction(() => document.querySelector('.profile-view .timeline > li:last-child')?.textContent.includes('Dan replies to Bob'), null, { timeout: 15000 });
     assert.ok(danAsked(), 'scrolling to it fetches it');
+
+    // A home timeline shows 10 posts, and more once the end of the list comes near.
+    await short.goto(`${APP}?home=${encodeURIComponent(mock.gina)}`);
+    await short.waitForFunction(() => document.querySelectorAll('.home-view .timeline > li').length === 10 && !document.querySelector('.home-view .more').hidden, null, { timeout: 30000 });
+    await short.waitForTimeout(500);
+    assert.equal(await count(short, '.home-view .timeline > li'), 10, 'the first 10 posts');
+    await short.evaluate(() => scrollTo(0, document.body.scrollHeight));
+    await short.waitForFunction(() => document.querySelectorAll('.home-view .timeline > li').length === 11 && document.querySelector('.home-view .more').hidden, null, { timeout: 15000 });
     await short.close();
 
     // Alice's own post opens its thread, read from her server's thread list by default.

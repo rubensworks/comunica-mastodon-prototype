@@ -99,7 +99,7 @@ export function homeView(ctx, input) {
       gone.remove();
     }
     $q('.more').hidden = visible.length <= target && timeline.limiting() === null;
-    grow();
+    recheckEnd();
   }
 
   // Whether the page could be read. A remembered first page that fails is not a failure of the account yet.
@@ -202,24 +202,23 @@ export function homeView(ctx, input) {
     fill();
   };
 
-  // Scrolling near the end of a full list shows more posts; observing again reports whether the end is still near.
+  // Scrolling near the end of a full list shows more posts. After each render the end is observed afresh, since only
+  // a new observation reports where it is once the layout has changed.
   const end = $q('.more-box');
-  let nearEnd = false;
   const endObserver = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(([e]) => {
-    nearEnd = e.isIntersecting;
-    grow();
+    if (e.isIntersecting) grow();
   }, { rootMargin: '100% 0px' });
-  endObserver?.observe(end);
   signal.addEventListener('abort', () => endObserver?.disconnect(), { once: true });
+  function recheckEnd() {
+    endObserver?.unobserve(end);
+    endObserver?.observe(end);
+  }
   function grow() {
-    if (!nearEnd || signal.aborted || $q('.timeline').children.length < target) return;
+    if (signal.aborted || $q('.timeline').children.length < target) return;
     if (timeline.visible().length <= target && timeline.limiting() === null) return;
-    nearEnd = false;
     target += PAGE;
     render();
     fill();
-    endObserver.unobserve(end);
-    endObserver.observe(end);
   }
 
   (async () => {
