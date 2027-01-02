@@ -1,12 +1,15 @@
 // A home timeline without a server: the posts of the accounts a profile follows, each read from its own server.
 import { esc } from '../ui.js';
 import { createTimeline } from '../core/timeline.js';
+import { serverGate } from '../core/server-gate.js';
 import { handle, navLink } from './cards.js';
 import { outboxItem } from './outbox-item.js';
 
 const PAGE = 10;
 const MAX_PAGES = 50;
 const MAX_EMPTY_PAGES = 3;
+const REFUSED = new Set([401, 403]);
+const hostOf = url => new URL(url).host;
 const why = status => (status === 401 || status === 403 ? 'only answers signed requests'
   : status === 404 || status === 410 ? 'is gone' : status ? `answered HTTP ${status}` : 'did not answer');
 
@@ -104,17 +107,29 @@ export function homeView(ctx, input) {
     timeline.add(actor, items, !!more);
   }
 
+  // A server that refuses unsigned requests for one actor refuses them for all; for outboxes, only after two refusals,
+  // since a server may refuse one account's outbox and serve another's.
+  const actorGate = serverGate(1);
+  const outboxGate = serverGate(2);
+
+  async function actorInfo(actor) {
+    if (actor === me.actor) return { info: me };
+    const read = () => ctx.client.author(actor, { tag: 'followed' }).then(info => ({ info, status: info ? 200 : ctx.client.statusOf(actor) }));
+    const got = await actorGate(hostOf(actor), read);
+    if (got.info || !REFUSED.has(got.status)) return got;
+    // Servers such as mastodon.social refuse unsigned requests for actors, but still serve their outboxes.
+    const info = await ctx.client.refusedAuthor(actor, { signal });
+    return info || !got.skipped ? { info, status: got.status } : read();
+  }
+
   // Accounts are read at low priority, so that the pages that fill the visible timeline come first.
   async function readAccount(actor) {
     try {
-      let info = actor === me.actor ? me : await ctx.client.author(actor, { tag: 'followed' });
-      const refused = ctx.client.statusOf(actor);
-      // Servers such as mastodon.social refuse unsigned requests for actors, but still serve their outboxes.
-      if (!info && (refused === 401 || refused === 403)) info = await ctx.client.refusedAuthor(actor, { signal });
-      if (!info) return fail(actor, why(refused));
+      const { info, status } = await actorInfo(actor);
+      if (!info) return fail(actor, why(status));
       infos.set(actor, info);
       if (!info.outbox) return fail(actor, 'lists no posts');
-      const ob = await ctx.client.outbox(info.outbox, { signal, priority: 'low' });
+      const ob = await outboxGate(hostOf(info.outbox), () => ctx.client.outbox(info.outbox, { signal, priority: 'low' }));
       if (ob.status !== 200) return fail(actor, why(ob.status));
       await readPage(actor, ob.first, 'low');
     } catch {

@@ -111,6 +111,8 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
     assert.ok(!proxied.includes(`${mock.A}/users/alice`), 'its actor does not');
     const refusedOnce = sent.filter(u => u === `${mock.A}/users/alice/outbox`).length;
     assert.equal(refusedOnce, 1, 'the refused outbox is tried directly once');
+    const onC = [...sent, ...proxied].filter(u => [`${mock.C}/users/carol`, `${mock.C}/users/frank`].includes(u));
+    assert.deepEqual(onC, [`${mock.C}/users/carol`], 'once one actor on a server is refused, the others come from its API');
     assert.ok(await home.locator('.requests li.refused').count() >= 1, 'the request log shows refused direct reads');
     assert.ok(await home.locator('.requests .route').count() >= 1, 'and requests through the proxy');
     const eveCard = home.locator('.home-view .timeline .status', { hasText: "Eve's post number 5." });
