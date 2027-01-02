@@ -447,14 +447,14 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     assert.equal(await text(disc, '.discover-status'), 'Through the 7 accounts that Olga follows.');
     assert.equal(await count(disc, '.tag-list li, .account-list li'), 0, 'nothing is read before it is asked for');
     await disc.click('[data-part="tags"] .run');
-    await disc.waitForSelector('.tag-list li', { timeout: 30000 });
+    await disc.waitForSelector('[data-part="tags"] .run', { state: 'hidden', timeout: 30000 });
     assert.deepEqual(await disc.$$eval('.tag-list li', els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim())), [
       '#cats 2 accounts \u00b7 3 posts \u00b7 latest 18h',
       '#Fediverse 2 accounts \u00b7 2 posts \u00b7 latest 1d',
     ], 'ranked by accounts, then posts; the unlisted and followers-only posts with #fediverse do not count');
     assert.match(await text(disc, '[data-part="tags"] .part-status'), /^From the posts of 7 accounts back to Dec 26, in \d+ requests\. ?1 account could not be read/);
     await disc.click('[data-part="accounts"] .run');
-    await disc.waitForSelector('.account-list li', { timeout: 30000 });
+    await disc.waitForFunction(() => /^From /.test(document.querySelector('[data-part="accounts"] .part-status')?.textContent ?? ''), null, { timeout: 30000 });
     const suggested = () => disc.$$eval('.account-list li', els => els.map(e => [e.querySelector('.name').textContent, e.querySelector('.via').textContent.trim()]));
     assert.deepEqual(await suggested(), [['Dan', 'Followed by Sam and Quinn'], ['Rita', 'Followed by Quinn']], 'bob, followed by sam, opted out of discovery');
     assert.match(await text(disc, '[data-part="accounts"] .part-status'), /^From 4 follows in 2 lists, of the 5 they hold, in \d+ requests\. 2 accounts hide whom they follow\. 1 account left out for having opted out of discovery or moved\. ?2 accounts could not be read/);
@@ -487,7 +487,7 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     await disc.waitForSelector('[data-part="tags"] .run:enabled', { timeout: 30000 });
     assert.equal(await text(disc, '.discover-status'), 'Through the 2 accounts you follow in this browser.');
     await disc.click('[data-part="tags"] .run');
-    await disc.waitForSelector('.tag-list li', { timeout: 30000 });
+    await disc.waitForSelector('[data-part="tags"] .run', { state: 'hidden', timeout: 30000 });
     assert.deepEqual(await disc.$$eval('.tag-list li', els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim())), [
       '#cats 2 accounts \u00b7 3 posts \u00b7 latest 18h',
       '#Fediverse 1 account \u00b7 1 post \u00b7 latest 1d',

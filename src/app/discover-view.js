@@ -12,7 +12,18 @@ const DAY = 24 * 60 * 60 * 1000;
 const TAG_DAYS = 7;
 const TOP_TAGS = 25;
 const TOP_ACCOUNTS = 20;
+// How often a ranking being read is drawn again.
+const PREVIEW_MS = 1000;
 const time = iso => Date.parse(iso) || 0;
+// `fn`, run at most once per PREVIEW_MS.
+const every = fn => {
+  let last = 0;
+  return () => {
+    if (Date.now() - last < PREVIEW_MS) return;
+    last = Date.now();
+    fn();
+  };
+};
 const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 const day = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(Date.now() - t > 300 * DAY ? { year: 'numeric' } : {}) });
 
@@ -156,18 +167,23 @@ export function discoverView(ctx, input) {
     let done = 0;
     const status = p.querySelector('.part-status');
     status.textContent = `Reading the outboxes of ${plural(accounts.length, 'account')}\u2026`;
+    const draw = () => {
+      p.querySelector('.tag-list').innerHTML = index.top({ since, limit: TOP_TAGS }).map(t => `<li>${navLink('tag', t.name, `#${esc(t.name)}`, 'tag-name', { in: input })}
+        <span class="muted">${plural(t.accounts, 'account')} \u00b7 ${plural(t.posts, 'post')} \u00b7 latest ${esc(relTime(new Date(t.latest).toISOString()))}</span></li>`).join('');
+    };
+    // The ranking so far, while outboxes are still read.
+    const preview = every(draw);
     tagsRun ??= measured(() => follows.sweep(accounts, since, (actor, pg) => {
       addPosts(index, actor, pg);
       if (!pg?.more || follows.outbox(actor).oldest < since) done++;
       status.textContent = `Reading the outboxes of ${plural(accounts.length, 'account')}: ${done} read back to ${day(since)}, ${plural(index.size, 'tagged post')} so far\u2026`;
+      preview();
     })).then(requests => {
       if (signal.aborted) return;
       p.querySelector('.run').hidden = true;
-      const top = index.top({ since, limit: TOP_TAGS });
       const failed = accounts.map(a => [a, follows.outbox(a).why]).filter(([, w]) => w);
-      status.innerHTML = `${top.length ? '' : 'No hashtags. '}From the posts of ${plural(accounts.length - failed.length, 'account')} back to ${esc(day(since))}${inRequests(requests)}.${cutShort(follows, accounts, infoOf)}${problems(failed, infoOf)}`;
-      p.querySelector('.tag-list').innerHTML = top.map(t => `<li>${navLink('tag', t.name, `#${esc(t.name)}`, 'tag-name', { in: input })}
-        <span class="muted">${plural(t.accounts, 'account')} \u00b7 ${plural(t.posts, 'post')} \u00b7 latest ${esc(relTime(new Date(t.latest).toISOString()))}</span></li>`).join('');
+      draw();
+      status.innerHTML = `${index.top({ since, limit: 1 }).length ? '' : 'No hashtags. '}From the posts of ${plural(accounts.length - failed.length, 'account')} back to ${esc(day(since))}${inRequests(requests)}.${cutShort(follows, accounts, infoOf)}${problems(failed, infoOf)}`;
     });
     return tagsRun;
   }
@@ -187,6 +203,21 @@ export function discoverView(ctx, input) {
     return candidates.get(actor);
   }
   const listed = info => info && info.discoverable !== false && !info.movedTo;
+  const via = r => {
+    const names = r.via.slice(0, 2).map(a => navLink('profile', a, esc(infoOf(a)?.name || handle(a, infoOf(a)))));
+    const rest = r.via.length - names.length;
+    return `Followed by ${names.join(rest ? ', ' : ' and ')}${rest ? ` and ${plural(rest, 'other')}` : ''}`;
+  };
+  // Without `info`, before the account itself is read, it shows by its handle.
+  const accountItems = rows => rows.map(r => `<li class="account">
+      ${navLink('profile', r.actor, avatar(r.actor, r.info), 'avatar-link')}
+      <div><p class="who">${navLink('profile', r.actor, esc(r.info?.name || r.info?.username || handle(r.actor, r.info)), 'name')} <span class="acct">${esc(handle(r.actor, r.info))}</span></p>
+      <p class="via muted">${via(r)}</p></div></li>`).join('');
+  // The ranking so far, while lists are still read; accounts that opted out are only left out at the end.
+  const previewAccounts = every(() => {
+    const lists = new Map(followed.map(a => [a, follows.list(a).members]));
+    part('accounts').querySelector('.account-list').innerHTML = accountItems(rankFollows(lists, { exclude: new Set(who.accounts) }).slice(0, TOP_ACCOUNTS));
+  });
 
   async function showAccounts(requests) {
     const p = part('accounts');
@@ -216,15 +247,7 @@ export function discoverView(ctx, input) {
     const cut = states.filter(([, s]) => s.cut);
     const edges = read.reduce((n, [, s]) => n + s.members.length, 0);
     const total = read.reduce((n, [, s]) => n + (s.total ?? s.members.length), 0);
-    const via = r => {
-      const names = r.via.slice(0, 2).map(a => navLink('profile', a, esc(infoOf(a)?.name || handle(a, infoOf(a)))));
-      const rest = r.via.length - names.length;
-      return `Followed by ${names.join(rest ? ', ' : ' and ')}${rest ? ` and ${plural(rest, 'other')}` : ''}`;
-    };
-    p.querySelector('.account-list').innerHTML = shown.map(r => `<li class="account">
-      ${navLink('profile', r.actor, avatar(r.actor, r.info), 'avatar-link')}
-      <div><p class="who">${navLink('profile', r.actor, esc(r.info.name || r.info.username || handle(r.actor, r.info)), 'name')} <span class="acct">${esc(handle(r.actor, r.info))}</span></p>
-      <p class="via muted">${via(r)}</p></div></li>`).join('');
+    p.querySelector('.account-list').innerHTML = accountItems(shown);
     const notes = [
       `From ${plural(edges, 'follow')} in ${plural(read.length, 'list')}${total > edges ? `, of the ${total.toLocaleString()} they hold` : ''}${inRequests(requests)}.`,
       hidden.length ? `${plural(hidden.length, 'account hides', 'accounts hide')} whom they follow.` : '',
@@ -258,6 +281,7 @@ export function discoverView(ctx, input) {
     accountsRun ??= measured(() => follows.deepen(followed, () => {
       done++;
       status.textContent = `Reading whom the ${plural(followed.length, 'account')} follow: ${done} of ${followed.length} read\u2026`;
+      previewAccounts();
     })).then(requests => signal.aborted || showAccounts(requests));
     return accountsRun;
   }
@@ -274,6 +298,7 @@ export function discoverView(ctx, input) {
         await follows.deepen(followed, () => {
           pages++;
           status.textContent = `Reading whom they follow: ${pages.toLocaleString()} of about ${plural(planned, 'page')}\u2026`;
+          previewAccounts();
         });
       } while (whole && !signal.aborted && followed.some(a => follows.list(a).more));
     }).then(requests => signal.aborted || showAccounts(requests)).catch(fail);
