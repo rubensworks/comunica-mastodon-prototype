@@ -4,7 +4,7 @@ import { accountMemory, keptInfo } from '../src/core/account-memory.js';
 
 const fakeStorage = () => {
   const data = new Map();
-  return { data, getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) };
+  return { data, getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
 };
 
 test('remembers accounts for a day, across instances that share the storage', () => {
@@ -21,7 +21,15 @@ test('remembers accounts for a day, across instances that share the storage', ()
   t += 24 * 60 * 60 * 1000;
   assert.equal(b.get('https://a.test/users/x'), null, 'a day later it is read again');
   b.flush();
-  assert.equal(storage.data.get('traversodon:accounts'), '{}', 'and expired entries are dropped from the storage');
+  assert.equal(storage.data.get('traversodon:accounts:2'), '{}', 'and expired entries are dropped from the storage');
+});
+
+test('drops what earlier versions kept, which listed accounts named by id as unreadable', () => {
+  const storage = fakeStorage();
+  storage.setItem('traversodon:accounts', JSON.stringify({ 'https://a.test/ap/users/1': { why: 'only answers signed requests', at: Date.now() } }));
+  const m = accountMemory(storage);
+  assert.equal(m.get('https://a.test/ap/users/1'), null);
+  assert.equal(storage.data.has('traversodon:accounts'), false);
 });
 
 test('batches writes, and forgets entries', async () => {
@@ -31,10 +39,10 @@ test('batches writes, and forgets entries', async () => {
   m.set('y', { first: 'q' });
   assert.equal(storage.data.size, 0, 'nothing is written at once');
   await new Promise(r => setTimeout(r, 20));
-  assert.deepEqual(Object.keys(JSON.parse(storage.data.get('traversodon:accounts'))), ['x', 'y']);
+  assert.deepEqual(Object.keys(JSON.parse(storage.data.get('traversodon:accounts:2'))), ['x', 'y']);
   m.forget('x');
   m.flush();
-  assert.deepEqual(Object.keys(JSON.parse(storage.data.get('traversodon:accounts'))), ['y']);
+  assert.deepEqual(Object.keys(JSON.parse(storage.data.get('traversodon:accounts:2'))), ['y']);
 });
 
 test('works without storage, and with storage that throws or holds garbage', () => {

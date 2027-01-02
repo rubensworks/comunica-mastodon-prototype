@@ -1,4 +1,6 @@
-const KEY = 'traversodon:accounts';
+const KEY = 'traversodon:accounts:2';
+// Written by earlier versions, which kept accounts whose actor URL holds only an id as unreadable.
+const STALE_KEY = 'traversodon:accounts';
 const DAY = 24 * 60 * 60 * 1000;
 
 // What the home timeline learned about each followed account, kept for a day so that a later visit goes straight to
@@ -7,6 +9,7 @@ const DAY = 24 * 60 * 60 * 1000;
 export function accountMemory(storage, { now = Date.now, ttl = DAY, delay = 1000 } = {}) {
   let entries = {};
   try {
+    storage?.removeItem?.(STALE_KEY);
     entries = JSON.parse(storage?.getItem(KEY) ?? '{}') ?? {};
   } catch {}
   const fresh = entry => entry && now() - entry.at < ttl;

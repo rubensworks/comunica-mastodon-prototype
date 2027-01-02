@@ -23,7 +23,7 @@ The bar at the top shows what Comunica is doing: requests made, requests in flig
 
 Some things the client cannot read anonymously, and it says so on the page:
 
-- mastodon.social and a few others answer HTTP 401 to unsigned requests for actor documents. The profile header then comes from the server's Mastodon API (`/api/v1/accounts/lookup`), labelled as such; the posts are still read with Comunica.
+- mastodon.social and a few others answer HTTP 401 to unsigned requests for actor documents. The profile header then comes from the server's Mastodon API (`/api/v1/accounts/lookup`, or `/api/v1/accounts/<id>` for actor URLs such as `/ap/users/<id>` that hold no username), labelled as such; the posts are still read with Comunica.
 - Servers with authorized fetch (infosec.exchange, GoToSocial by default) also refuse outboxes and posts. Boosts of such posts show as unreadable.
 
 Boosts are read with one Comunica query per boosted post rather than with link traversal: traversal would also follow the links inside each boosted post (activities, collections), which costs requests without adding anything to the timeline. A boosted post is only fetched once its card comes within half a screen of the viewport.

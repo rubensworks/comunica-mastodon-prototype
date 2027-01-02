@@ -143,6 +143,25 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
     assert.ok(!sentAgain.some(s => s.includes('carol')), 'and nothing for an account that was refused');
     await home.close();
 
+    // An account whose actor URL holds only an id, like newer mastodon.social accounts, is read through its API by that id.
+    const byId = await newPage();
+    const sentById = [];
+    byId.on('request', r => sentById.push(decodeURIComponent(r.url())));
+    await byId.goto(`${APP}?home=${encodeURIComponent(mock.hank)}`);
+    await byId.waitForFunction(() => /^Posts of/.test(document.querySelector('.home-status')?.textContent ?? '') && !document.querySelector('.home-view .timeline .loading'), null, { timeout: 30000 });
+    assert.equal(await text(byId, '.home-status'), 'Posts of Hank and 1 of the 2 accounts they follow, from 2 servers.');
+    assert.deepEqual(await byId.$$eval('.home-view .timeline .status', els => els.map(e => [e.querySelector('.name').textContent, e.querySelector('.acct').textContent.trim()])), [['Ivy', `@ivy@${new URL(mock.C).host}`]]);
+    assert.match(await text(byId, '.home-failed li'), /^@carol@127\.0\.0\.1:\d+ only answers signed requests$/, 'only carol, whose outbox is refused');
+    assert.ok(!sentById.some(u => u.endsWith(`${mock.C}/users/carol`)), 'ivy\u2019s refused actor counts as a refusal of the server, though her API answered');
+    await byId.goto(APP);
+    await byId.fill('#open-input', mock.ivy);
+    await byId.click('#open');
+    await byId.waitForSelector('.profile-head .display-name');
+    assert.deepEqual(routeOf(byId), { profile: mock.ivy }, 'a pasted actor URL with an id opens as a profile');
+    assert.equal(await text(byId, '.display-name'), 'Ivy');
+    await byId.waitForSelector('.profile-view .timeline .status >> text=Ivy posts from an actor URL without a username');
+    await byId.close();
+
     // On a short screen, a boosted post below the fold is only fetched once its card nears the viewport.
     const short = await browser.newPage({ viewport: { width: 1280, height: 300 } });
     short.on('pageerror', e => errors.push(e.message));

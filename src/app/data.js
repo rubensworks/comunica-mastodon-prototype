@@ -85,6 +85,15 @@ export function acctOf(input) {
   }
 }
 
+// The account id in a Mastodon actor URL that holds no username, such as https://mastodon.social/ap/users/117890741004767524.
+export function accountIdOf(input) {
+  try {
+    return new URL(input).pathname.match(/^\/ap\/users\/(\d+)$/)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function createClient({ proxy, onRequest = () => {}, onQuery = () => () => {} }) {
   const fetcher = createFetcher({ proxy, cache: true, onRequest, perHost: 2, maxActive: 8 });
   const engine = new QueryEngine();
@@ -154,9 +163,13 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
   }
 
   // An account through its server's Mastodon API, for servers that refuse unsigned requests for actor documents.
+  // An actor URL with only an account id is looked up by that id, and must be the URI of the account found.
   async function lookupAccount(url, { signal, who = acctOf(url) } = {}) {
-    if (!who) return null;
-    return api(`${new URL(url).origin}/api/v1/accounts/lookup?acct=${encodeURIComponent(who.user)}`, { tag: 'api-fallback', signal }).catch(() => null);
+    const id = who ? null : accountIdOf(url);
+    if (!who && !id) return null;
+    const { origin } = new URL(url);
+    const account = await api(id ? `${origin}/api/v1/accounts/${id}` : `${origin}/api/v1/accounts/lookup?acct=${encodeURIComponent(who.user)}`, { tag: 'api-fallback', signal }).catch(() => null);
+    return id && account?.uri !== url ? null : account;
   }
 
   // Display details and outbox of an actor whose server refuses unsigned requests for it, but not for its outbox.
@@ -164,7 +177,7 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     const account = await lookupAccount(url, { signal });
     if (!account) return null;
     const actor = account.uri ?? url;
-    return { actor, username: account.username, name: account.display_name, icon: account.avatar, outbox: `${actor}/outbox`, url: account.url };
+    return { actor, username: account.username, name: account.display_name, icon: account.avatar, outbox: `${actor}/outbox`, url: account.url, source: 'api' };
   }
 
   // A profile read with Comunica; when the server refuses unsigned requests, the header comes from its Mastodon API.
@@ -239,11 +252,12 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
   }
 
   // Display name, avatar and outbox of an actor, by default only when nothing more urgent is waiting.
+  // Without its actor document, an actor URL with only an account id would show no name or handle, so the API gives them.
   function author(url, { priority = 'low', tag = 'author' } = {}) {
     if (!authors.has(url)) {
       authors.set(url, select('Read author', Q.actor, url, { tag, priority })
         .then(async rows => {
-          if (!rows.length) return null;
+          if (!rows.length) return accountIdOf(url) ? refusedAuthor(url) : null;
           const info = fromRows(rows);
           info.handle = (await claimedHandle(info.actor, info.webfinger)) ?? undefined;
           return info;

@@ -131,7 +131,7 @@ export function homeView(ctx, input) {
 
   async function actorInfo(actor) {
     if (actor === me.actor) return { info: me };
-    const read = () => ctx.client.author(actor, { tag: 'followed' }).then(info => ({ info, status: info ? 200 : ctx.client.statusOf(actor) }));
+    const read = () => ctx.client.author(actor, { tag: 'followed' }).then(info => ({ info, status: info && info.source !== 'api' ? 200 : ctx.client.statusOf(actor) }));
     const got = await actorGate(hostOf(actor), read);
     if (got.info || !REFUSED.has(got.status)) return got;
     // Servers such as mastodon.social refuse unsigned requests for actors, but still serve their outboxes.

@@ -4,7 +4,7 @@ import { $, esc, CATS, REASON_TEXT } from './ui.js';
 import { EXAMPLES, PROFILES } from './examples.js';
 import { HOSTED_PROXY } from './config.js';
 import { createApp } from './app/shell.js';
-import { acctOf, Q } from './app/data.js';
+import { acctOf, accountIdOf, Q } from './app/data.js';
 import { route } from './app/cards.js';
 
 const REPO = 'https://github.com/rubensworks/comunica-mastodon-prototype';
@@ -88,7 +88,7 @@ function classify(raw) {
   try {
     const u = new URL(v);
     if (!/^https?:$/.test(u.protocol)) return null;
-    return { kind: acctOf(u.href) ? 'profile' : 'post', url: u.href };
+    return { kind: acctOf(u.href) || accountIdOf(u.href) ? 'profile' : 'post', url: u.href };
   } catch {
     return null;
   }
