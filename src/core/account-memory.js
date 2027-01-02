@@ -39,5 +39,5 @@ export function accountMemory(storage, { now = Date.now, ttl = DAY, delay = 1000
 
 // The display details of an actor worth keeping.
 export const keptInfo = info => info && Object.fromEntries(
-  ['actor', 'username', 'name', 'icon', 'handle', 'url', 'outbox'].filter(k => info[k] != null).map(k => [k, info[k]]),
+  ['actor', 'username', 'name', 'icon', 'handle', 'url', 'outbox', 'following', 'discoverable', 'movedTo'].filter(k => info[k] != null).map(k => [k, info[k]]),
 );

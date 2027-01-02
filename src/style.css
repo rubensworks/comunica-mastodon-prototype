@@ -352,6 +352,36 @@ button.ghost-btn { min-height: 0; font: 500 14px Geist, system-ui, sans-serif; l
 .timeline { list-style: none; margin: 0; padding: 0; }
 .timeline-note { padding: 14px 16px; margin: 0; color: var(--muted); border-bottom: 1px solid var(--line); max-width: none; }
 .more-box { padding: 14px 16px; text-align: center; }
+/* Discovery */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.discover-head, .tag-head { border-bottom: 1px solid var(--line); padding-top: 10px; padding-bottom: 6px; }
+.discover-status, .tag-status { margin: 4px 0; }
+.discover-note, .tag-note { font-size: 13px; margin: 6px 0; }
+.discover-part { padding-top: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.discover-part h2 { font-size: 20px; margin: 0 0 6px; }
+.part-how { font-size: 14px; }
+.part-actions { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.tag-search { display: flex; gap: 6px; flex: 1 1 260px; }
+.tag-search input { flex: 1; }
+.part-status { font-size: 14px; margin: 10px 0 0; }
+.discover-problems { margin-top: 4px; }
+.discover-problems summary { cursor: pointer; color: var(--muted); }
+.discover-problems ul { margin: 6px 0; padding-left: 20px; }
+.tag-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 2px; }
+.tag-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.tag-list .tag-name { font-weight: 600; text-decoration: none; }
+.tag-list .tag-name:hover { text-decoration: underline; }
+.tag-list .muted { font-size: 13px; }
+.account-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.account { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.account .who { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
+.account .name { font-weight: 700; text-decoration: none; }
+.account .name:hover { text-decoration: underline; }
+.account .acct { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.account .via { font-size: 13px; margin: 2px 0 0; }
+.compare { margin: 6px 0 8px; }
+.compare-result { font-size: 14px; margin: 8px 0 0; }
+.compare-result:empty { display: none; }
 /* The home timeline keeps the screen still itself, and floats the new posts button over the list. */
 .home-view { overflow-anchor: none; }
 .new-posts { position: sticky; top: calc(var(--bar-h) + var(--col-h) + 29px); z-index: 4; height: 0; display: flex; justify-content: center; align-items: center; }

@@ -8,7 +8,7 @@ The name combines link traversal with the "-odon" (tooth) ending of mastodon; Tr
 
 ## The client
 
-Pick an example thread or profile, or paste a post link, a profile link or `@user@server`. The client opens over the page and works like a small Mastodon client: click through from a profile to a post, to a reply, to its author on another server, and back. **Exit** in the top left returns to the examples; the browser's back and forward buttons work, and every view has its own link (`?post=<link>`, `?profile=<link>`, `?home=<link>`, or `?home=local` for your timeline).
+Pick an example thread or profile, or paste a post link, a profile link or `@user@server`. The client opens over the page and works like a small Mastodon client: click through from a profile to a post, to a reply, to its author on another server, and back. **Exit** in the top left returns to the examples; the browser's back and forward buttons work, and every view has its own link (`?post=<link>`, `?profile=<link>`, `?home=<link>`, or `?home=local` for your timeline; `?discover=<link>` and `?tag=<name>&in=<link>` for discovery).
 
 What each view reads, all with Comunica through one shared cache:
 
@@ -17,6 +17,8 @@ What each view reads, all with Comunica through one shared cache:
 | Profile | The actor, its `outbox`, `followers` and `following` collections | Comunica queries; profile fields are `schema:PropertyValue` |
 | Posts | Outbox pages: `Create` activities embed the post, `Announce` (boost) activities only name it | One query per page, plus one query per boosted post on its own server once its card nears the screen |
 | Home | The profile's `following` collection, then each followed actor, its outbox and outbox pages | One query per document; the outboxes are merged in the client |
+| Discover | Like Home, back to a week ago, plus each followed account's `following` collection, page by page | On request only: one query per document for the hashtags (`as:tag`) of public posts, and for the members of each list; ranked in the client |
+| Hashtag | The outboxes of a profile and the accounts it follows, back to a date | The outbox pages are filtered and merged in the client, newest first |
 | Counts | A post's `replies`, `likes` and `shares` collections | The totals the post embeds; for replies without one, the members of the `replies` collection, once the card nears the screen |
 | Who boosted or favourited | A post's `shares` or `likes` collection, and the actor of each activity in it | On a click on the count: one query per collection page, then each account's actor |
 | Thread | The post and its ancestors, then the root server's thread list if it has one, otherwise every `replies` collection across servers | Comunica for the list and for each listed post on its own server; Comunica link traversal otherwise. Replies show together once the thread has loaded, or 3 s after the first one arrived, each with the time it took. Later ones that would land between replies on screen wait behind a button, and the thread stops waiting for servers that take more than 5 s |
@@ -77,6 +79,34 @@ The home timeline above needs a profile whose following list is public. **Your t
 - Changes show at once: a removed account's posts leave the screen, and an added account's posts join like a late outbox, behind the new posts button when they would land on or above the screen. A change in another tab of the same browser shows too.
 
 The list is kept in `localStorage` under `traversodon:follows`, so it stays in this browser: export it to move it to another one. Posts for followers only stay out of reach, since nothing signs the requests.
+
+## Discovery
+
+**Discover** on a profile, or the link under a home timeline, opens two views that no server computes for you. Each part runs in the browser only when asked, and says first about how many requests it will take. Both also work for the accounts followed in this browser (`?discover=local`).
+
+- **Hashtags they use**: the hashtags in the public posts of the last 7 days by the profile and the accounts it follows, ranked by how many of the accounts used each, then by posts. Each outbox is read from its own server, newest first, until its posts are older than a week. A hashtag opens the **hashtag view** (`?tag=<name>&in=<profile>`), with those posts newest first and a button to search a week further back. A post shows once no outbox can still hold a newer unread post, so posts only join at the end of the list. Like Mastodon's hashtag timelines, it leaves out boosts and unlisted posts (public only in `cc`); posts for followers are not in outboxes anyway. Hashtags in posts open this view too: among the accounts of the view they are in, or of the profile remembered for the home timeline, and otherwise on their server.
+- **Accounts they follow**, or friends of friends: the first page of each followed account's `following` collection, which on Mastodon holds its 12 most recent follows, ranked by how many of the accounts follow someone, then by how recently. Accounts that set `discoverable` to false or moved (`movedTo`) are left out, as Mastodon leaves them out of its suggestions. **One more page** reads further back in each list, and **Whole lists** reads them to the end, at the cost the button estimates.
+
+A `following` collection that states a size but lists nobody is hidden (Mastodon's "hide your network"), and the view counts those. Accounts are read like the home timeline reads them, and what it remembers about each for a day is shared both ways.
+
+**Compare with the server's hashtag timeline**, under the hashtag view of a profile, reads the same hashtag from the profile's own server (Mastodon's `/api/v1/timelines/tag/<name>`, back to the same date) and says which posts both have, which the server does not list, and which it lists that the search could not read.
+
+### Compared with what a Mastodon server shows
+
+Mastodon computes hashtag timelines (`TagFeed`) and friends-of-friends suggestions (`AccountSuggestions::FriendsOfFriendsSource`) with SQL over its own database. That database holds the posts that reached the server, and only the follows that involve one of its own accounts: a server learns whom a remote account follows only when that account follows someone on the server. Measured on 2027-01-02 for @TechConnectify@mas.to, who follows 75 accounts, 72 of them on other servers.
+
+Suggestions:
+
+| Source | Follows ranked | Cost | Its top 20 |
+| --- | --- | --- | --- |
+| mas.to's database, which its suggestions query reads | 970, of which 812 are follows of the 72 remote accounts: 2% of their 40,443 | none for the client | all on mas.to, none in the reference top 20 |
+| Discover, most recent follows | 551, in 50 lists | 119 requests, 14 s | 1 in the whole-list top 20 |
+| Discover, whole lists | 20,977, in 50 lists | 1,725 requests, 4.5 min | 14 in the reference top 20 |
+| Reference: 64 lists read through each server's Mastodon API | 22,850 | | |
+
+The server can only suggest accounts on itself, because those are the only follows of remote accounts it knows. Reading the lists from each account's own server finds the accounts most of them follow wherever they are, but it costs 1,725 requests from one browser, where a crawler on the server could read each list once for all its users. The 12 most recent follows answer another question, whom they followed lately: that ranking shares 1 account with the whole-list one, which is why the view offers the whole lists. 14 of the 75 accounts are on servers that refuse unsigned requests, such as hachyderm.io, infosec.exchange and journa.host, so their lists stay unread; the reference read those through the Mastodon API, which is why the whole-list ranking matches 14 of its top 20 and not all.
+
+Hashtags: a week of posts of the same 75 accounts took 268 requests (10 for the following list, about 3 per account to reach its first page, 40 for further pages of busier outboxes); 30 days took 447. For the 4 hashtags whose mas.to timeline could be read back a whole week, mas.to listed every post the search found (68 of 68), among 494 from accounts TechConnectify does not follow. For @scalzi@mastodon.social, who follows 89 accounts, a week took 293 requests, and mastodon.social listed all 31 posts found for the 8 top hashtags; #writerscoffeeclub had 457 posts there that week, 9 of them by accounts Scalzi follows. That is expected: a server receives the posts of the accounts its users follow. In both samples, no hashtag of the week was used by more than one of the accounts, so the ranking mostly shows which accounts tag their posts, such as a news account for TechConnectify. What traversal adds for hashtags is the circle (only the accounts someone follows, a filter Mastodon's hashtag timelines do not have), posts from before anyone on the server followed an account, and no need for an account anywhere. What it costs is a few hundred requests for a week of posts, where the server answers in one.
 
 ## The server's thread list, and when traversal is still needed
 

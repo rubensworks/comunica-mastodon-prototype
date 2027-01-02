@@ -42,6 +42,7 @@ export function profileView(ctx, input) {
         <div class="profile-actions">
           <button type="button" class="ghost-btn follow-here" title="Kept in this browser only, and the account is not told"></button>
           ${p.following ? navLink('home', p.actor, '<span>Home timeline</span>', 'ghost-btn home-link') : ''}
+          ${p.following ? navLink('discover', p.actor, '<span>Discover</span>', 'ghost-btn discover-link') : ''}
           <a class="ghost-btn" href="${esc(p.url ?? p.actor)}" target="_blank" rel="noopener">${ICONS.external}<span>Open on ${esc(host)}</span></a>
         </div>
       </div>

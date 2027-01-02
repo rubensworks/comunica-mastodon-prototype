@@ -1,7 +1,8 @@
 // The client's frame: exit and back, the live request meter, the activity panel, and in-app navigation.
 import { esc } from '../ui.js';
-import { ICONS, route } from './cards.js';
+import { ICONS, route, routeOf } from './cards.js';
 import { createClient } from './data.js';
+import { discoverView, tagView } from './discover-view.js';
 import { homeView } from './home-view.js';
 import { profileView } from './profile-view.js';
 import { threadView } from './thread-view.js';
@@ -11,7 +12,8 @@ import { createTrace } from '../core/trace.js';
 const TAGS = {
   walk: 'Reply walk', root: 'Thread root', post: 'Post', profile: 'Profile', counts: 'Counts', outbox: 'Posts', boost: 'Boosted post',
   author: 'Author', followed: 'Followed account', following: 'Following list', webfinger: 'WebFinger', listed: 'Listed post', 'api-fallback': 'Mastodon API', 'reply-count': 'Reply count (API)', context: 'Thread list', 'origin-api': 'Reachability', home: 'Your server', probe: 'Reachability',
-  refresh: 'New posts check', replies: 'Reply count', reactions: 'Likes and boosts', console: 'Query console',
+  refresh: 'New posts check', replies: 'Reply count', reactions: 'Likes and boosts', console: 'Query console', suggested: 'Suggested account',
+  compare: 'Comparison (API)',
 };
 const CODE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8.6 16.6 4 12l4.6-4.6L7.2 6l-6 6 6 6 1.4-1.4zm6.8 0L20 12l-4.6-4.6L16.8 6l6 6-6 6-1.4-1.4z"/></svg>';
 const SPARK_BUCKETS = 30;
@@ -19,7 +21,7 @@ const SPARK_MS = 400;
 const MAX_ROWS = 200;
 const KEEP_VIEWS = 15;
 
-export function createApp(el, { getProxy, getSession, onExit, follows }) {
+export function createApp(el, { getProxy, getSession, getMe = () => null, onExit, follows }) {
   el.innerHTML = `
   <header class="app-bar">
     <button type="button" class="exit" title="Back to the examples">${ICONS.exit}<span>Exit</span></button>
@@ -222,10 +224,10 @@ export function createApp(el, { getProxy, getSession, onExit, follows }) {
     current = null;
   }
 
-  function show(kind, url, { fromHistory = false } = {}) {
+  function show(kind, url, { fromHistory = false, extra = {} } = {}) {
     ensureClient();
     leave();
-    const key = `${kind} ${url}`;
+    const key = `${kind} ${url} ${new URLSearchParams(extra)}`;
     let view = views.get(key);
     const reused = !!view;
     if (!view) {
@@ -236,11 +238,11 @@ export function createApp(el, { getProxy, getSession, onExit, follows }) {
         reload: () => {
           views.get(key)?.dispose();
           views.delete(key);
-          show(kind, url);
+          show(kind, url, { extra });
         },
         setTitle: text => (view ? setTitle(view, text) : (early = text)),
       };
-      view = ({ post: threadView, home: homeView }[kind] ?? profileView)(ctx, url);
+      view = ({ post: threadView, home: homeView, discover: discoverView, tag: tagView }[kind] ?? profileView)(ctx, url, extra);
       view.title ??= early;
       view.key = key;
       view.trace = trace;
@@ -267,13 +269,13 @@ export function createApp(el, { getProxy, getSession, onExit, follows }) {
     schedule();
   }
 
-  function navigate(kind, url) {
-    history.pushState({ app: true, depth: (history.state?.depth ?? 0) + 1 }, '', route(kind, url));
-    show(kind, url);
+  function navigate(kind, url, extra = {}) {
+    history.pushState({ app: true, depth: (history.state?.depth ?? 0) + 1 }, '', route(kind, url, extra));
+    show(kind, url, { extra });
   }
-  function replace(kind, url) {
-    history.replaceState({ ...history.state, app: true }, '', route(kind, url));
-    show(kind, url);
+  function replace(kind, url, extra = {}) {
+    history.replaceState({ ...history.state, app: true }, '', route(kind, url, extra));
+    show(kind, url, { extra });
   }
 
   el.addEventListener('click', e => {
@@ -288,13 +290,21 @@ export function createApp(el, { getProxy, getSession, onExit, follows }) {
       if (reveal.closest('.cw')) reveal.textContent = reveal.closest('.cw').classList.contains('open') ? 'Show less' : 'Show more';
       return;
     }
+    const plain = !(e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0);
     const a = e.target.closest('a[data-nav]');
     if (a) {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+      if (!plain) return;
       e.preventDefault();
-      const params = new URL(a.href).searchParams;
-      const kind = ['post', 'home'].find(k => params.has(k)) ?? 'profile';
-      navigate(kind, params.get(kind));
+      const r = routeOf(new URL(a.href).searchParams);
+      if (r) navigate(r.kind, r.url, r.extra);
+      return;
+    }
+    // A hashtag opens its posts among the accounts that the current view reads, or that the remembered profile follows.
+    const tag = e.target.closest('a.hashtag[data-tag]');
+    const scope = tag && (current?.scope ?? getMe());
+    if (tag && plain && scope) {
+      e.preventDefault();
+      navigate('tag', tag.dataset.tag, { in: scope });
       return;
     }
     // Like Mastodon: a click on a post's background opens its thread.

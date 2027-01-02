@@ -5,7 +5,7 @@ import { EXAMPLES, PROFILES } from './examples.js';
 import { HOSTED_PROXY } from './config.js';
 import { createApp } from './app/shell.js';
 import { acctOf, accountIdOf, Q } from './app/data.js';
-import { route } from './app/cards.js';
+import { route, routeOf as routeIn } from './app/cards.js';
 import { LOCAL } from './app/home-view.js';
 import { followList } from './core/follow-list.js';
 
@@ -116,6 +116,7 @@ const app = createApp($('app'), {
   follows,
   getProxy: () => proxy,
   getSession: session,
+  getMe: () => localStorage.getItem(ME),
   onExit: () => {
     history.pushState(null, '', location.pathname);
     leave();
@@ -123,15 +124,11 @@ const app = createApp($('app'), {
 });
 let landingScroll = 0;
 
-const routeOf = () => {
-  const q = new URLSearchParams(location.search);
-  const kind = ['post', 'profile', 'home'].find(k => q.get(k));
-  return kind ? { kind, url: q.get(kind) } : null;
-};
+const routeOf = () => routeIn(new URLSearchParams(location.search));
 
-async function enter(kind, url, { push = true, fromHistory = false } = {}) {
+async function enter(kind, url, { push = true, fromHistory = false, extra = {} } = {}) {
   if (!document.body.classList.contains('in-app')) landingScroll = scrollY;
-  if (push) history.pushState({ app: true, depth: 0 }, '', route(kind, url));
+  if (push) history.pushState({ app: true, depth: 0 }, '', route(kind, url, extra));
   else if (!history.state?.app) history.replaceState({ app: true, depth: 0 }, '', location.href);
   document.body.classList.add('in-app');
   $('landing').hidden = true;
@@ -143,7 +140,7 @@ async function enter(kind, url, { push = true, fromHistory = false } = {}) {
     app.message(`<div class="notice"><p><b>This client needs a proxy, and none is reachable right now.</b> ${NO_PROXY}</p></div>`);
     return;
   }
-  app.show(kind, url, { fromHistory });
+  app.show(kind, url, { fromHistory, extra });
 }
 
 function leave() {
@@ -157,7 +154,7 @@ function leave() {
 
 addEventListener('popstate', () => {
   const r = routeOf();
-  if (r) enter(r.kind, r.url, { push: false, fromHistory: true });
+  if (r) enter(r.kind, r.url, { push: false, fromHistory: true, extra: r.extra });
   else if (document.body.classList.contains('in-app')) leave();
 });
 
@@ -221,5 +218,5 @@ completeSignIn().then(r => {
   const pending = r?.pendingUrl && classify(r.pendingUrl);
   if (pending) history.replaceState({ app: true, depth: 0 }, '', route(pending.kind, pending.url));
   const target = routeOf();
-  if (target) enter(target.kind, target.url, { push: false });
+  if (target) enter(target.kind, target.url, { push: false, extra: target.extra });
 }, err => { $('auth-status').textContent = err.message; });

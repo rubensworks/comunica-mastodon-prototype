@@ -60,7 +60,7 @@ export function homeView(ctx, input) {
       <p class="home-status">${local ? 'Reading the accounts you follow here\u2026' : 'Reading the profile\u2026'}</p>
       <details class="home-failed none"><summary></summary><ul></ul></details>
       ${local ? '' : '<p class="home-copy"><button type="button" class="ghost copy" disabled></button> <span class="copy-note" aria-live="polite"></span></p>'}
-      <p class="home-note muted">Read in your browser from the public outbox of each account, newest first, without a server of your own. Posts for followers only are not included. While this tab is open, each account is checked for new posts every 2 to 60 minutes, more often the more it posts.</p>
+      <p class="home-note muted">Read in your browser from the public outbox of each account, newest first, without a server of your own. Posts for followers only are not included. While this tab is open, each account is checked for new posts every 2 to 60 minutes, more often the more it posts. ${navLink('discover', input, 'Discover hashtags and accounts through them')}.</p>
     </section>
     ${local ? FOLLOWS_PANEL : ''}
     <div class="new-posts" hidden><button type="button"></button></div>
@@ -659,6 +659,8 @@ export function homeView(ctx, input) {
 
   return {
     el,
+    // Hashtags in its posts open among the same accounts.
+    scope: input,
     done: () => !loading,
     dispose: () => {
       memory.flush();

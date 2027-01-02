@@ -426,6 +426,72 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     await short.waitForFunction(() => document.querySelectorAll('.home-view .timeline > li').length === 11 && document.querySelector('.home-view .more').hidden, null, { timeout: 15000 });
     await short.close();
 
+    // Discovery through the accounts a profile follows, on demand: the hashtags of their public posts of the last week,
+    // the posts with one of them, and the accounts they follow. The clock is fixed, as the week is counted from now.
+    const disc = await newPage();
+    await disc.clock.setFixedTime(new Date('2027-01-02T12:00:00Z'));
+    await disc.goto(`${APP}?profile=${encodeURIComponent(mock.olga)}`);
+    await disc.click('.profile-head .discover-link');
+    await disc.waitForSelector('[data-part="tags"] .run:enabled', { timeout: 30000 });
+    assert.deepEqual(routeOf(disc), { discover: mock.olga }, 'a profile links to its discover view');
+    assert.equal(await text(disc, '.discover-status'), 'Through the 7 accounts that Olga follows.');
+    assert.equal(await count(disc, '.tag-list li, .account-list li'), 0, 'nothing is read before it is asked for');
+    await disc.click('[data-part="tags"] .run');
+    await disc.waitForSelector('.tag-list li', { timeout: 30000 });
+    assert.deepEqual(await disc.$$eval('.tag-list li', els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim())), [
+      '#cats 2 accounts \u00b7 3 posts \u00b7 latest 18h',
+      '#Fediverse 2 accounts \u00b7 2 posts \u00b7 latest 1d',
+    ], 'ranked by accounts, then posts; the unlisted and followers-only posts with #fediverse do not count');
+    assert.match(await text(disc, '[data-part="tags"] .part-status'), /^From the posts of 7 accounts back to Dec 26, in \d+ requests\. ?1 account could not be read/);
+    await disc.click('[data-part="accounts"] .run');
+    await disc.waitForSelector('.account-list li', { timeout: 30000 });
+    const suggested = () => disc.$$eval('.account-list li', els => els.map(e => [e.querySelector('.name').textContent, e.querySelector('.via').textContent.trim()]));
+    assert.deepEqual(await suggested(), [['Dan', 'Followed by Sam and Quinn'], ['Rita', 'Followed by Quinn']], 'bob, followed by sam, opted out of discovery');
+    assert.match(await text(disc, '[data-part="accounts"] .part-status'), /^From 4 follows in 2 lists, of the 5 they hold, in \d+ requests\. 2 accounts hide whom they follow\. 1 account left out for having opted out of discovery or moved\. ?2 accounts could not be read/);
+    assert.equal(await text(disc, '[data-part="accounts"] .deeper'), 'One more page of the list (1 request)');
+    await disc.click('[data-part="accounts"] .deeper');
+    await disc.waitForFunction(() => document.querySelector('[data-part="accounts"] .deeper').hidden, null, { timeout: 30000 });
+    assert.deepEqual(await suggested(), [['Dan', 'Followed by Sam and Quinn'], ['Rita', 'Followed by Sam and Quinn']], 'sam\u2019s second page adds rita');
+    assert.match(await text(disc, '[data-part="accounts"] .part-how'), /^From the whole lists of the 2 accounts that share them/);
+    await shot(disc, 'e2e-discover');
+
+    await disc.click('.tag-list a >> text=#Fediverse');
+    await disc.waitForSelector('.tag-view .compare:not([hidden])', { timeout: 30000 });
+    assert.deepEqual(routeOf(disc), { tag: 'Fediverse', in: mock.olga });
+    const tagged = () => disc.$$eval('.tag-view .timeline .status .content', els => els.map(e => e.textContent.trim()));
+    assert.deepEqual(await tagged(), ['Cats on the Fediverse', 'Reading the #Fediverse from the client']);
+    assert.match(await text(disc, '.tag-status'), /^2 posts by 2 accounts with #Fediverse in the public posts of Olga and the 7 accounts they follow, back to Dec 24 \(from documents read earlier\)\./, 'eve\u2019s unread older pages could hold older posts, so the search stops at her oldest read post');
+    await disc.click('.tag-view .compare button');
+    await disc.waitForFunction(() => /timeline has/.test(document.querySelector('.compare-result').textContent), null, { timeout: 15000 });
+    assert.match(await text(disc, '.compare-result'), /\u2019s #Fediverse timeline has 4 posts since Dec 24, 3 of them by these accounts\. This search found 2: 2 on both, and 0 that .* does not list\. It missed 1 that .* lists, by an account whose server only answers signed requests\./);
+    await disc.click('.tag-view .more');
+    await disc.waitForFunction(() => /from their first posts on/.test(document.querySelector('.tag-status').textContent), null, { timeout: 30000 });
+    assert.deepEqual(await tagged(), ['Cats on the Fediverse', 'Reading the #Fediverse from the client', 'An older fediverse post', 'Frank posts from a server that hides its actors'], 'older posts join at the end');
+    assert.ok(await disc.isHidden('.tag-view .more'), 'every outbox was read to its end');
+    await shot(disc, 'e2e-tag');
+    await disc.click('.tag-view .timeline a.hashtag');
+    assert.deepEqual(routeOf(disc), { tag: 'Fediverse', in: mock.olga }, 'a hashtag in a post opens its posts among the same accounts');
+    // The accounts followed in this browser work the same, without a profile.
+    await disc.evaluate(list => localStorage.setItem('traversodon:follows', JSON.stringify(list)), [{ actor: `${mock.B}/users/sam` }, { actor: `${mock.B}/users/pia` }]);
+    await disc.goto(`${APP}?discover=local`);
+    await disc.waitForSelector('[data-part="tags"] .run:enabled', { timeout: 30000 });
+    assert.equal(await text(disc, '.discover-status'), 'Through the 2 accounts you follow in this browser.');
+    await disc.click('[data-part="tags"] .run');
+    await disc.waitForSelector('.tag-list li', { timeout: 30000 });
+    assert.deepEqual(await disc.$$eval('.tag-list li', els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim())), [
+      '#cats 2 accounts \u00b7 3 posts \u00b7 latest 18h',
+      '#Fediverse 1 account \u00b7 1 post \u00b7 latest 1d',
+    ]);
+    await disc.click('.tag-list a >> text=#cats');
+    await disc.waitForFunction(() => /^3 posts by 2 accounts with #cats in the public posts of the 2 accounts you follow in this browser/.test(document.querySelector('.tag-status')?.textContent ?? ''), null, { timeout: 30000 });
+    assert.deepEqual(routeOf(disc), { tag: 'cats', in: 'local' });
+    assert.ok(await disc.isHidden('.tag-view .compare'), 'no server to compare with');
+    await disc.evaluate(() => localStorage.removeItem('traversodon:follows'));
+    await disc.goto(`${APP}?discover=${encodeURIComponent(`${mock.S}/ap/eve`)}`);
+    await disc.waitForFunction(() => /nothing to discover/.test(document.querySelector('.discover-status')?.textContent ?? ''), null, { timeout: 30000 });
+    assert.equal(await text(disc, '.discover-status'), 'Eve follows nobody yet, so there is nothing to discover through them.');
+    await disc.close();
+
     // Alice's own post opens its thread, read from her server's thread list by default.
     await page.locator('.timeline .status:not(:has(.boosted)) .content').click();
     await page.waitForSelector('.reach-run:enabled', { timeout: 60000 });

@@ -12,8 +12,18 @@ export const ICONS = {
   lock: svg('M12 2a5 5 0 0 0-5 5v3H5v12h14V10h-2V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 0 1 6 0v3H9z'),
 };
 
-export const route = (kind, url) => `${location.pathname}?${new URLSearchParams({ [kind]: url })}`;
-export const navLink = (kind, url, inner, cls = '') => `<a href="${esc(route(kind, url))}" data-nav${cls ? ` class="${cls}"` : ''}>${inner}</a>`;
+// Views take one value, and some take more: a hashtag view names the profile whose follows it searches.
+export const EXTRA = { tag: ['in'] };
+export const KINDS = ['post', 'profile', 'home', 'discover', 'tag'];
+export const route = (kind, url, extra = {}) => `${location.pathname}?${new URLSearchParams({ [kind]: url, ...extra })}`;
+export const navLink = (kind, url, inner, cls = '', extra = {}) => `<a href="${esc(route(kind, url, extra))}" data-nav${cls ? ` class="${cls}"` : ''}>${inner}</a>`;
+// The view a link or the address bar names, if any.
+export function routeOf(params) {
+  const kind = KINDS.find(k => params.get(k));
+  if (!kind) return null;
+  const extra = Object.fromEntries((EXTRA[kind] ?? []).filter(k => params.get(k)).map(k => [k, params.get(k)]));
+  return { kind, url: params.get(kind), extra };
+}
 
 const hue = s => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 360;
 
@@ -81,7 +91,7 @@ export function clean(html) {
         else {
           out.push(cls.contains('mention') && !cls.contains('hashtag')
             ? `<a href="${esc(route('profile', href))}" data-nav class="mention">`
-            : `<a href="${esc(href)}" target="_blank" rel="noopener nofollow ugc"${cls.contains('hashtag') ? ' class="hashtag"' : ''}>`);
+            : `<a href="${esc(href)}" target="_blank" rel="noopener nofollow ugc"${cls.contains('hashtag') ? ` class="hashtag" data-tag="${esc(child.textContent.trim().replace(/^#/, ''))}"` : ''}>`);
           walk(child);
           out.push('</a>');
         }

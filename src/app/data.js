@@ -10,6 +10,7 @@ const PREFIX = `PREFIX as: <https://www.w3.org/ns/activitystreams#>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 PREFIX schema: <http://schema.org#>
 PREFIX wf: <https://purl.archive.org/socialweb/webfinger#>
+PREFIX toot: <http://joinmastodon.org/ns#>
 `;
 
 export const Q = {
@@ -25,6 +26,8 @@ export const Q = {
   OPTIONAL { ?actor as:url ?url }
   OPTIONAL { ?actor as:published ?published }
   OPTIONAL { ?actor wf:webfinger ?webfinger }
+  OPTIONAL { ?actor toot:discoverable ?discoverable }
+  OPTIONAL { ?actor as:movedTo ?movedTo }
 }`,
   fields: `${PREFIX}SELECT ?name ?value WHERE {
   ?actor as:preferredUsername ?username ; as:attachment ?field .
@@ -67,6 +70,13 @@ export const Q = {
     OPTIONAL { ?activity as:published ?published }
   } UNION { <${doc}> as:next ?next }
 }`,
+  // The hashtags of the public posts in a document. Unlisted posts and posts for followers are left out, as Mastodon
+  // leaves them out of its hashtag timelines; names that start with # are hashtags whatever their type says.
+  hashtags: doc => `${PREFIX}SELECT ?note ?name WHERE {
+  ?note as:to as:Public ; as:tag ?tag .
+  ?tag as:name ?name .
+  FILTER(STRSTARTS(STR(?name), "#"))
+}`,
   // Every post in a document, with its attachments; the two halves avoid multiplying rows.
   notes: doc => `${PREFIX}SELECT * WHERE {
   {
@@ -96,6 +106,7 @@ const isIri = v => /^https?:\/\//.test(v ?? '');
 // The end of an RDF list, which an empty `orderedItems` is.
 const NIL = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#nil';
 const num = v => (v == null || v === '' ? null : Number(v));
+const bool = v => (v == null ? undefined : v === 'true' || v === '1');
 const hex = buf => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
 // Only secure contexts can hash; elsewhere every page read again counts as changed.
 const digest = body => globalThis.crypto?.subtle?.digest('SHA-256', body).then(hex, () => null) ?? Promise.resolve(null);
@@ -186,7 +197,7 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     return {
       actor: pick('actor'), username: pick('username'), name, summary: pick('summary'), icon: pick('icon'), header: pick('header'),
       outbox: pick('outbox'), followers: pick('followers'), following: pick('following'), url: pick('url'), published: pick('published'),
-      webfinger: pick('webfinger'),
+      webfinger: pick('webfinger'), discoverable: bool(pick('discoverable')), movedTo: pick('movedTo'),
     };
   }
 
@@ -225,7 +236,10 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     const account = await lookupAccount(url, { signal });
     if (!account) return null;
     const actor = account.uri ?? url;
-    return { actor, username: account.username, name: account.display_name, icon: account.avatar, outbox: `${actor}/outbox`, url: account.url, source: 'api' };
+    return {
+      actor, username: account.username, name: account.display_name, icon: account.avatar, outbox: `${actor}/outbox`, following: `${actor}/following`,
+      url: account.url, discoverable: account.discoverable ?? undefined, movedTo: account.moved?.uri, source: 'api',
+    };
   }
 
   // The actor that WebFinger names for @user@server, or null.
@@ -465,15 +479,17 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
   }
 
   // Every member of a collection such as a following list, across its pages, with each new page's members as it arrives.
-  async function members(url, { signal, tag = 'following', max = 2000, onPage = () => {} } = {}) {
+  // With `pages`, reading stops after that many documents with members; `next` is where it would go on.
+  async function members(url, { signal, tag = 'following', max = 2000, pages = Infinity, priority, onPage = () => {} } = {}) {
     const found = new Set();
     const visited = new Set();
     let total = null;
     let doc = url;
-    while (doc && !visited.has(doc) && found.size < max) {
+    let listed = 0;
+    while (doc && !visited.has(doc) && found.size < max && listed < pages) {
       visited.add(doc);
-      const rows = await select('Read following', Q.members(doc), doc, { tag, signal });
-      if (statusOf(doc) !== 200) return { status: statusOf(doc), members: [...found], total };
+      const rows = await select('Read following', Q.members(doc), doc, { tag, signal, priority });
+      if (statusOf(doc) !== 200) return { status: statusOf(doc), members: [...found], total, next: null };
       let next = null;
       let first = null;
       const fresh = [];
@@ -486,10 +502,24 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
         if (isIri(r.first)) first = r.first;
         total ??= num(r.total);
       }
-      if (fresh.length) onPage(fresh, total);
+      if (fresh.length) {
+        listed++;
+        onPage(fresh, total);
+      }
       doc = next ?? (doc === url ? first : null);
     }
-    return { status: 200, members: [...found], total };
+    return { status: 200, members: [...found], total, next: doc && !visited.has(doc) ? doc : null };
+  }
+
+  // The hashtags of each public post in a document, as written.
+  async function hashtags(doc, { tag = 'outbox', signal, priority } = {}) {
+    const tags = new Map();
+    for (const r of await select('Read hashtags', Q.hashtags(doc), doc, { tag, signal, priority })) {
+      if (!isIri(r.note)) continue;
+      const names = tags.get(r.note) ?? tags.set(r.note, []).get(r.note);
+      if (!names.includes(r.name)) names.push(r.name);
+    }
+    return tags;
   }
 
   // A post's direct replies as its Mastodon server counts them; ActivityPub `replies` collections carry no total.
@@ -539,7 +569,7 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
   const scoped = t => createClient({ onQuery, trace: t, shared: state });
 
   return {
-    fetcher, engine, memory, statusOf, routeOf, webfinger, profile, note, notesIn, author, refusedAuthor, members, outbox, page, reread, thread, api, replyCount,
+    fetcher, engine, memory, statusOf, routeOf, webfinger, profile, note, notesIn, author, refusedAuthor, members, hashtags, outbox, page, reread, thread, api, replyCount,
     reactions, activityActor, replyTotal, triples, scoped,
   };
 }
