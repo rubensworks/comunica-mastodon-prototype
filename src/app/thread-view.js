@@ -16,7 +16,7 @@ const refusal = status => (status === 401 || status === 403 ? `refuses unsigned 
   : status === 404 || status === 410 ? `says it is gone (HTTP ${status})` : `could not be read${status ? ` (HTTP ${status})` : ''}`);
 
 // Mastodon-style actor URL for a post URL, for posts whose own document could not be read.
-const actorGuess = url => url.match(/^(https?:\/\/[^/]+\/users\/[^/]+)\/statuses\//)?.[1];
+const actorGuess = url => url.match(/^(https?:\/\/[^/]+\/(?:ap\/)?users\/[^/]+)\/statuses\//)?.[1];
 
 // Depth-first thread order; replies whose parent hasn't arrived yet go last.
 function threadOrder(entries, root, found) {
@@ -116,15 +116,18 @@ export function threadView(ctx, input) {
       setTimeout(drawn, PARSE_WAIT);
       // The walk already fetched this document, so the query is answered from the cache.
       ctx.client.note(p.url, { signal: ac.signal }).then(n => {
-        if (n.author) {
-          e.note = n;
-          ctx.client.author(n.author).then(info => {
+        if (n.author) e.note = n;
+      }, () => {}).then(() => {
+        // A post its server refuses is drawn with the author its URL names.
+        const who = e.note?.author ?? actorGuess(p.url);
+        if (who && !ac.signal.aborted) {
+          ctx.client.author(who).then(info => {
             e.info = info;
             schedule(true);
           });
         }
         drawn();
-      }, drawn);
+      });
     }
     schedule(true);
   }

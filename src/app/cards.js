@@ -36,6 +36,8 @@ export function handle(actor, info) {
   if (info?.handle) return info.handle;
   try {
     const u = new URL(actor);
+    // A Mastodon actor URL with only an account id names no user.
+    if (!info?.username && /^\/ap\/users\/\d+\/?$/.test(u.pathname)) return u.host;
     const user = info?.username ?? decodeURIComponent(u.pathname.match(/\/(?:users\/|@)([^/]+)\/?$/)?.[1] ?? u.pathname.split('/').filter(Boolean).pop() ?? '');
     return `@${user}@${u.host}`;
   } catch {
@@ -45,7 +47,7 @@ export function handle(actor, info) {
 
 export function avatar(actor, info, cls = 'avatar') {
   const h = handle(actor, info);
-  const initials = esc((info?.username ?? h.slice(1)).slice(0, 2).toUpperCase());
+  const initials = esc((info?.username ?? h.replace(/^@/, '')).slice(0, 2).toUpperCase());
   const img = info?.icon ? `<img src="${esc(info.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
   return `<span class="${cls}" style="--h:${hue(h)}" aria-hidden="true">${initials}${img}</span>`;
 }
@@ -121,7 +123,7 @@ function replyStat(replies, found, counted, server) {
 
 export function statusCard(n, { info, focus = false, boostedBy, missing, extra = '', replies, found = 0, counted, replyTo = false } = {}) {
   const who = handle(n.author ?? n.url, info);
-  const name = info?.name || who.split('@')[1] || '';
+  const name = info?.name || who.split('@')[1] || who;
   const text = clean(n.content);
   const body = n.cw
     ? `<div class="cw"><p>${esc(n.cw)}</p><button type="button" class="reveal">Show more</button><div class="cw-body">${text}${media(n.media)}</div></div>`
@@ -144,7 +146,7 @@ export function statusCard(n, { info, focus = false, boostedBy, missing, extra =
       <div class="status-main">
         <header>
           ${n.author ? navLink('profile', n.author, esc(name), 'name') : `<span class="name">${esc(name)}</span>`}
-          <span class="acct">${esc(who)}</span>
+          ${who === name ? '' : `<span class="acct">${esc(who)}</span>`}
           ${!focus && n.published ? navLink('post', n.url, `<time datetime="${esc(n.published)}" title="${esc(fullTime(n.published))}">${esc(relTime(n.published))}</time>`, 'time') : ''}
         </header>
         ${replyTo && n.parent ? `<p class="replying">${ICONS.reply}${navLink('post', n.parent, 'Replying to a post')}</p>` : ''}

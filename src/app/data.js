@@ -2,6 +2,7 @@
 import { QueryEngine } from '@comunica/query-sparql';
 import { createFetcher, QUERY_CONTEXT, AP_ACCEPT, oneAtATimePerSource } from '../core/fetcher.js';
 import { walkThread } from '../core/reach.js';
+import { serverGate } from '../core/server-gate.js';
 
 const PREFIX = `PREFIX as: <https://www.w3.org/ns/activitystreams#>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
@@ -103,6 +104,8 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
   const engine = new QueryEngine();
   const serial = oneAtATimePerSource();
   const authors = new Map();
+  // A server that refuses unsigned requests for one actor refuses them for all.
+  const actorGate = serverGate(1);
 
   const statusOf = url => {
     for (let i = fetcher.log.length - 1; i >= 0; i--) if (fetcher.log[i].url === url) return fetcher.log[i].status;
@@ -258,16 +261,19 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
   }
 
   // Display name, avatar and outbox of an actor, by default only when nothing more urgent is waiting.
-  // Without its actor document, an actor URL with only an account id would show no name or handle, so the API gives them.
+  // When its server refuses the actor document, or the URL holds only an account id, the server's Mastodon API gives them.
   function author(url, { priority = 'low', tag = 'author' } = {}) {
     if (!authors.has(url)) {
-      authors.set(url, select('Read author', Q.actor, url, { tag, priority })
-        .then(async rows => {
-          if (!rows.length) return accountIdOf(url) ? refusedAuthor(url) : null;
-          const info = fromRows(rows);
-          info.handle = (await claimedHandle(info.actor, info.webfinger)) ?? undefined;
-          return info;
-        }, () => null));
+      authors.set(url, (async () => {
+        const got = await actorGate(new URL(url).host, async () => {
+          const rows = await select('Read author', Q.actor, url, { tag, priority }).catch(() => []);
+          return { rows, status: rows.length ? 200 : statusOf(url) };
+        });
+        if (!got.rows?.length) return got.status === 401 || got.status === 403 || accountIdOf(url) ? refusedAuthor(url) : null;
+        const info = fromRows(got.rows);
+        info.handle = (await claimedHandle(info.actor, info.webfinger)) ?? undefined;
+        return info;
+      })().catch(() => null));
     }
     return authors.get(url);
   }

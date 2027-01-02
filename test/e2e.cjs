@@ -262,6 +262,8 @@ async function loadHome(page, posts) {
     assert.ok(cards[0].includes('Root post by Alice'), 'the root comes first');
     assert.ok(cards.some(c => c.includes('Bob replies to Alice') && /after \d+\.\d s/.test(c)), 'each reply shows when it was read');
     assert.match(await text(page, '.thread .status.missing'), /its own server refuses unsigned requests \(HTTP 401\)/, 'Carol is listed, but her server refuses');
+    await page.waitForFunction(() => document.querySelector('.thread .status.missing .name')?.textContent === 'Carol', null, { timeout: 15000 });
+    assert.equal(await text(page, '.thread .status.missing .acct'), `@carol@${new URL(mock.C).host}`, 'her name comes from her server\u2019s Mastodon API');
     assert.equal(await count(page, '.thread .status.focus'), 1, 'the opened post is highlighted');
     assert.match(await text(page, '.thread .status.focus .found'), /^1 found of 2$/, 'direct replies read against the server\u2019s own count');
 

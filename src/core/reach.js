@@ -47,7 +47,7 @@ const MASTODON_STATUS = /\/(?:statuses|@[^/]+)\/(\d+)$/;
 export function authorOf(url) {
   try {
     const u = new URL(url);
-    const m = u.pathname.match(/\/users\/([^/]+)\//) ?? u.pathname.match(/\/@([^/]+)\//);
+    const m = u.pathname.match(/^\/users\/([^/]+)\//) ?? u.pathname.match(/^\/@([^/]+)\//);
     return m ? `@${decodeURIComponent(m[1])}@${u.host}` : u.host;
   } catch {
     return '';
