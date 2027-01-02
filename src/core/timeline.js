@@ -13,7 +13,7 @@ export function createTimeline() {
 
   // Returns how many of the page's items the source did not have yet.
   function put(source, page) {
-    const s = sources.get(source) ?? { oldest: Infinity, ids: new Set(), more: false };
+    const s = sources.get(source) ?? { oldest: Infinity, ids: new Set(), objects: new Map(), more: false };
     let added = 0;
     for (const item of page) {
       const t = time(item);
@@ -23,8 +23,9 @@ export function createTimeline() {
         s.ids.add(id);
         added++;
       }
-      const had = items.get(item.object);
-      if (!had || had.time < t) items.set(item.object, { ...item, source, time: t });
+      const entry = { ...item, source, time: t };
+      if (!(s.objects.get(item.object)?.time >= t)) s.objects.set(item.object, entry);
+      if (!(items.get(item.object)?.time >= t)) items.set(item.object, entry);
     }
     sources.set(source, s);
     return { s, added };
@@ -40,6 +41,22 @@ export function createTimeline() {
     // The first page of a source read again: new items go on top, and the pages still to read stay as they were.
     refresh(source, page) {
       return put(source, page).added;
+    },
+    // Drops a source; an object that other sources also hold stays, at the newest of theirs.
+    remove(source) {
+      const s = sources.get(source);
+      if (!s) return;
+      sources.delete(source);
+      for (const object of s.objects.keys()) {
+        if (items.get(object)?.source !== source) continue;
+        let best = null;
+        for (const other of sources.values()) {
+          const item = other.objects.get(object);
+          if (item && !(best?.time >= item.time)) best = item;
+        }
+        if (best) items.set(object, best);
+        else items.delete(object);
+      }
     },
     // Final items, plus those `keep` holds on to although an unread page could now precede them.
     visible(keep = () => false) {

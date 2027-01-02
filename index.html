@@ -39,6 +39,13 @@
       </div>
       <p id="home-note" class="open-note" aria-live="polite">No sign-in: whom you follow is public on your profile, and each post comes from its own server.</p>
     </form>
+    <form id="local-form" class="live-form home-form">
+      <label for="local-open">Or follow accounts in this browser, with no account on any server</label>
+      <div class="row">
+        <button id="local-open" type="submit" class="ghost">Your timeline</button>
+        <p id="local-note" class="open-note local-note" aria-live="polite"></p>
+      </div>
+    </form>
     <div class="pick">
       <div>
         <p class="examples-title">Open a thread</p>
@@ -131,7 +138,7 @@
           <h3>Why posts go missing</h3>
           <ul id="reason-list"></ul>
           <h3>Privacy</h3>
-          <p>The client runs in your browser and stores nothing. The proxy sees which public documents are fetched, but no cookies or tokens; the hosted proxy keeps no logs of its own. Images load straight from the servers that host them. A sign-in token stays in this browser and is only sent to your own server.</p>
+          <p>The client runs in your browser, and what it keeps, such as the accounts you follow in it, stays in this browser. The proxy sees which public documents are fetched, but no cookies or tokens; the hosted proxy keeps no logs of its own. Images load straight from the servers that host them. A sign-in token stays in this browser and is only sent to your own server.</p>
           <h3>Findings</h3>
           <p>What does an anonymous client reach in a typical thread? See the <a href="./findings.html">recorded findings</a> for trending threads on eight large servers.</p>
         </div>

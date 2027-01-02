@@ -6,6 +6,8 @@ import { HOSTED_PROXY } from './config.js';
 import { createApp } from './app/shell.js';
 import { acctOf, accountIdOf, Q } from './app/data.js';
 import { route } from './app/cards.js';
+import { LOCAL } from './app/home-view.js';
+import { followList } from './core/follow-list.js';
 
 const REPO = 'https://github.com/rubensworks/comunica-mastodon-prototype';
 const healthy = url => fetch(new URL('/proxy/health', url), { signal: AbortSignal.timeout(5000) }).then(r => r.ok).catch(() => false);
@@ -94,8 +96,24 @@ function classify(raw) {
   }
 }
 
+// The accounts followed in this browser.
+const follows = followList(localStorage);
+function showFollows() {
+  const n = follows.size;
+  $('local-note').textContent = n
+    ? `You follow ${n} account${n === 1 ? '' : 's'} in this browser.`
+    : 'Add accounts from their profiles, whom an account follows, or a list that Mastodon exported.';
+}
+follows.subscribe(showFollows);
+showFollows();
+$('local-form').onsubmit = e => {
+  e.preventDefault();
+  enter('home', LOCAL);
+};
+
 // The client takes over the page; Exit brings the examples back.
 const app = createApp($('app'), {
+  follows,
   getProxy: () => proxy,
   getSession: session,
   onExit: () => {

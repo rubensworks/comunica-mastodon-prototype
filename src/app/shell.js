@@ -17,7 +17,7 @@ const SPARK_MS = 400;
 const MAX_ROWS = 200;
 const KEEP_VIEWS = 15;
 
-export function createApp(el, { getProxy, getSession, onExit }) {
+export function createApp(el, { getProxy, getSession, onExit, follows }) {
   el.innerHTML = `
   <header class="app-bar">
     <button type="button" class="exit" title="Back to the examples">${ICONS.exit}<span>Exit</span></button>
@@ -213,7 +213,7 @@ export function createApp(el, { getProxy, getSession, onExit }) {
     if (!view) {
       let early = '';
       const ctx = {
-        client, session: getSession(), navigate, replace,
+        client, session: getSession(), follows, navigate, replace,
         reload: () => {
           views.get(key)?.dispose();
           views.delete(key);

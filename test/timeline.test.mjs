@@ -76,3 +76,18 @@ test('puts the new items of a first page read again on top, without touching the
   assert.equal(t.refresh('c', [item('c8', 8)]), 1, 'a source read only by refreshing has no more pages');
   assert.deepEqual(objects(t), ['b9', 'c8', 'a5', 'a4']);
 });
+
+test('drops a source, and keeps what other sources hold of it at their newest', () => {
+  const t = createTimeline();
+  t.add('a', [item('a5', 5), item('shared', 4, { id: 'a-boost' }), item('a1', 1)], false);
+  t.add('b', [item('shared', 3, { id: 'b-boost' }), item('b2', 2)], true);
+  t.add('c', [item('shared', 6, { id: 'c-boost' })], false);
+  assert.deepEqual(t.visible().map(i => [i.object, i.source]), [['shared', 'c'], ['a5', 'a'], ['b2', 'b']], 'b may hold posts older than 2');
+  t.remove('c');
+  assert.deepEqual(t.visible().map(i => [i.object, i.source]), [['a5', 'a'], ['shared', 'a'], ['b2', 'b']], 'the boost by a is newer than the one by b');
+  t.remove('b');
+  assert.deepEqual(objects(t), ['a5', 'shared', 'a1'], 'b no longer holds anything back');
+  t.remove('a');
+  t.remove('missing');
+  assert.deepEqual([objects(t), t.size, t.limiting()], [[], 0, null]);
+});

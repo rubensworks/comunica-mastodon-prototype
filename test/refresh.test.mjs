@@ -112,3 +112,19 @@ test('a key tracked again starts over', async () => {
   assert.deepEqual(of('a'), [5]);
   assert.equal(p.nextAt('missing'), null);
 });
+
+test('an untracked key is checked no more, also when its check is running', async () => {
+  const c = clock();
+  let release;
+  const { p, of } = poller(c, key => (key === 'slow' ? new Promise(r => { release = r; }) : posts(20, HOUR, c.now())));
+  p.track('a', posts(20, HOUR));
+  p.track('slow', posts(20, HOUR));
+  await c.advance(6 * MIN);
+  assert.deepEqual([of('a'), of('slow')], [[5], [5]]);
+  p.untrack('a');
+  p.untrack('slow');
+  release(posts(20, HOUR, c.now()));
+  await c.advance(HOUR);
+  assert.deepEqual([of('a'), of('slow')], [[5], [5]]);
+  assert.equal(p.nextAt('slow'), null);
+});

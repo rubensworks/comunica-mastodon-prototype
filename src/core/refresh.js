@@ -58,6 +58,10 @@ export function createPoller({ check, now = Date.now, random = Math.random, setT
 
   return {
     track: (key, times) => plan(key, checkEvery(times, now())),
+    untrack(key) {
+      due.delete(key);
+      arm();
+    },
     pause() {
       paused = true;
       arm();

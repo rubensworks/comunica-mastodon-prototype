@@ -217,6 +217,15 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     return { actor, username: account.username, name: account.display_name, icon: account.avatar, outbox: `${actor}/outbox`, url: account.url, source: 'api' };
   }
 
+  // The actor that WebFinger names for @user@server, or null.
+  async function webfinger(input, { signal } = {}) {
+    const acct = acctOf(input);
+    if (!acct) return null;
+    const jrd = await api(`https://${acct.host}/.well-known/webfinger?resource=${encodeURIComponent(`acct:${acct.user}@${acct.host}`)}`, { tag: 'webfinger', signal, accept: 'application/jrd+json' });
+    const href = jrd?.links?.find(l => l.rel === 'self' && WEBFINGER_TYPES.includes(l.type))?.href;
+    return isIri(href) ? href : null;
+  }
+
   // A profile read with Comunica; when the server refuses unsigned requests, the header comes from its Mastodon API.
   // counts: false leaves out the collection totals, which only the profile header shows.
   async function profile(input, { signal, counts = true } = {}) {
@@ -224,8 +233,7 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     const acct = acctOf(input);
     if (!isIri(input)) {
       if (!acct) throw new Error('Not a profile link or @user@server handle');
-      const jrd = await api(`https://${acct.host}/.well-known/webfinger?resource=${encodeURIComponent(`acct:${acct.user}@${acct.host}`)}`, { tag: 'webfinger', signal, accept: 'application/jrd+json' });
-      url = jrd?.links?.find(l => l.rel === 'self' && WEBFINGER_TYPES.includes(l.type))?.href;
+      url = await webfinger(input, { signal });
       if (!url) throw new Error(`${acct.host} does not know @${acct.user}`);
     }
     const rows = await select('Read profile', Q.actor, url, { tag: 'profile', signal });
@@ -501,5 +509,5 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
 
   const thread = (url, opts) => walkThread(url, { ...opts, fetcher, onQuery });
 
-  return { fetcher, memory, statusOf, routeOf, profile, note, notesIn, author, refusedAuthor, members, outbox, page, reread, thread, api, replyCount, reactions, activityActor, replyTotal };
+  return { fetcher, memory, statusOf, routeOf, webfinger, profile, note, notesIn, author, refusedAuthor, members, outbox, page, reread, thread, api, replyCount, reactions, activityActor, replyTotal };
 }

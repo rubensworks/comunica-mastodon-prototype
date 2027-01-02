@@ -3,6 +3,8 @@ import { esc } from '../ui.js';
 import { ICONS, avatar, bigCount, clean, handle, navLink } from './cards.js';
 import { outboxItem } from './outbox-item.js';
 
+const isIri = v => /^https?:\/\//.test(v);
+
 export function profileView(ctx, input) {
   const el = document.createElement('div');
   el.className = 'view profile-view';
@@ -38,6 +40,7 @@ export function profileView(ctx, input) {
       <div class="profile-id">
         ${avatar(p.actor, info, 'avatar big')}
         <div class="profile-actions">
+          <button type="button" class="ghost-btn follow-here" title="Kept in this browser only, and the account is not told"></button>
           ${p.following ? navLink('home', p.actor, '<span>Home timeline</span>', 'ghost-btn home-link') : ''}
           <a class="ghost-btn" href="${esc(p.url ?? p.actor)}" target="_blank" rel="noopener">${ICONS.external}<span>Open on ${esc(host)}</span></a>
         </div>
@@ -50,6 +53,16 @@ export function profileView(ctx, input) {
         <p class="counts"><span><b>${bigCount(p.counts.posts)}</b> posts</span><span><b>${bigCount(p.counts.following)}</b> following</span><span><b>${bigCount(p.counts.followers)}</b> followers</span>${joined ? `<span>Joined ${esc(joined)}</span>` : ''}</p>
         <p class="source ${p.source}">${source}</p>
       </div>`;
+    const entry = { actor: p.actor, handle: p.handle ?? (isIri(input) ? undefined : input) };
+    const button = $q('.follow-here');
+    const show = () => {
+      const on = ctx.follows.has(entry);
+      button.setAttribute('aria-pressed', String(on));
+      button.textContent = on ? 'On your timeline' : 'Add to your timeline';
+    };
+    button.onclick = () => (ctx.follows.has(entry) ? ctx.follows.remove(entry) : ctx.follows.add(entry));
+    show();
+    signal.addEventListener('abort', ctx.follows.subscribe(show), { once: true });
   }
 
   async function loadPage(url) {

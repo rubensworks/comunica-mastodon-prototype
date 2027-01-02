@@ -51,6 +51,25 @@ async function loadHome(page, posts) {
   return held;
 }
 
+// Waits until a home timeline shows `posts` posts and nothing more is loading, showing held posts on the way.
+async function settle(page, posts) {
+  let last;
+  for (let i = 0; i < 150; i++) {
+    last = await page.evaluate(() => ({
+      status: document.querySelector('.home-status')?.textContent ?? '',
+      count: document.querySelectorAll('.home-view .timeline .status').length,
+      pill: !!document.querySelector('.new-posts:not([hidden])'),
+      busy: !!document.querySelector('.home-view .timeline .loading, .home-view .timeline .placeholder'),
+    }));
+    if (last.pill) await page.click('.new-posts button');
+    else if (/^Posts of/.test(last.status) && !last.busy && last.count === posts) return;
+    await page.waitForTimeout(200);
+  }
+  const shown = await page.$$eval('.home-view .timeline > li', els => els.map(e => e.outerHTML.slice(0, 300)));
+  throw new Error(`The timeline did not settle at ${posts} posts: ${JSON.stringify(last)}\n${shown.join('\n')}`);
+}
+const contents = page => page.$$eval('.home-view .timeline .status .content', els => els.map(e => e.textContent.trim()));
+
 (async () => {
   const { startMockFediverse } = await import('./mock-fediverse.mjs');
   const { HOSTED_PROXY } = await import('../src/config.js');
@@ -224,6 +243,98 @@ async function loadHome(page, posts) {
     assert.equal(await text(byId, '.display-name'), 'Ivy');
     await byId.waitForSelector('.profile-view .timeline .status >> text=Ivy posts from an actor URL without a username');
     await byId.close();
+
+    // A timeline of the accounts followed in this browser, with no account anywhere. WebFinger goes over https, which
+    // the mock's A and B get as http.
+    const tabs = await browser.newContext({ viewport: { width: 1280, height: 1600 }, acceptDownloads: true });
+    const overHttp = [mock.A, mock.B].map(o => new URL(o).host);
+    await tabs.route(u => u.protocol === 'https:' && overHttp.includes(u.host), async route => {
+      const u = new URL(route.request().url());
+      u.protocol = 'http:';
+      await route.fulfill({ response: await route.fetch({ url: u.href }) });
+    });
+    const mine = await tabs.newPage();
+    mine.on('pageerror', e => errors.push(e.message));
+    await mine.goto(APP);
+    await mine.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('local proxy'));
+    assert.match(await text(mine, '#local-note'), /^Add accounts from their profiles/);
+    await mine.click('#local-open');
+    await mine.waitForSelector('.home-view.local .home-status >> text=You follow nobody in this browser yet');
+    assert.deepEqual(routeOf(mine), { home: 'local' });
+    assert.equal(await text(mine, '.col-title'), 'Your timeline');
+    assert.ok(await mine.evaluate(() => document.querySelector('.follows').open), 'an empty list opens its panel');
+    assert.equal(await count(mine, '.home-view .timeline > li'), 0, 'and shows no placeholders');
+
+    // Adding an account gives the empty timeline a first paint of its own. Alice has posted once more since the test above.
+    await mine.fill('.follow-add input', alice);
+    await mine.click('.follow-add button[value="one"]');
+    await mine.waitForSelector('.follow-note >> text=Added 1 account from Alice.');
+    await settle(mine, 3);
+    assert.equal(await text(mine, '.home-status'), 'Posts of 1 of the 1 account you follow in this browser, from 1 server.');
+    assert.equal(await text(mine, '.follows summary'), 'Manage the 1 account you follow here');
+    await mine.locator('.home-view .timeline .status', { hasText: 'Root post by Alice' }).locator('.name').click();
+    await mine.waitForSelector('.profile-head .follow-here[aria-pressed="true"]');
+    assert.equal(await text(mine, '.follow-here'), 'On your timeline');
+    await mine.goBack();
+    await mine.waitForSelector('.home-view.local');
+
+    // An account and whom it follows: their posts are newer than those on the screen, so they wait behind the button.
+    await mine.fill('.follow-add input', ruben);
+    await mine.click('.follow-add button[value="all"]');
+    await mine.waitForSelector('.follow-note >> text=Added 5 accounts from Ruben and whom they follow; 1 was on your list already.');
+    await mine.waitForSelector('.new-posts:not([hidden]) button', { timeout: 30000 });
+    const alices = ['Alice posts while the tab is open', 'Dan replies to Bob without mentioning Alice', 'Root post by Alice'];
+    assert.deepEqual(await contents(mine), alices, 'nothing on the screen moved');
+    await settle(mine, 10);
+    assert.deepEqual(await contents(mine), [alices[0], ...posts.map(x => x[1])], 'the timeline of Ruben\u2019s home');
+    assert.equal(await text(mine, '.home-status'), 'Posts of 5 of the 6 accounts you follow in this browser, from 4 servers.');
+    assert.match(await text(mine, '.home-failed li'), /^@carol@127\.0\.0\.1:\d+ only answers signed requests$/);
+
+    // Removing an account takes its posts away at once.
+    await mine.locator('.follow-list li', { hasText: '@eve@' }).locator('.remove').click();
+    await settle(mine, 5);
+    assert.ok(!(await contents(mine)).some(c => c.startsWith('Eve')));
+    assert.equal(await count(mine, '.follow-list li'), 5);
+
+    // Export gives an ActivityStreams collection of the actors, newest first.
+    const [download] = await Promise.all([mine.waitForEvent('download'), mine.click('.follows .export')]);
+    assert.match(download.suggestedFilename(), /^traversodon-following-\d{4}-\d\d-\d\d\.json$/);
+    const exported = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
+    assert.equal(exported.type, 'OrderedCollection');
+    assert.deepEqual(exported.orderedItems, [ruben, `${mock.B}/users/bob`, `${mock.C}/users/carol`, `${mock.C}/users/frank`, alice]);
+
+    // Mastodon's CSV export names handles, which WebFinger turns into actors that the list keeps.
+    const hostB = new URL(mock.B).host;
+    await mine.setInputFiles('.follows .file', { name: 'following_accounts.csv', mimeType: 'text/csv', buffer: Buffer.from(`Account address,Show boosts,Notify on new posts,Languages\ngina@${hostB},true,false,\nnobody@${hostB},true,false,\n`) });
+    await mine.waitForSelector('.follow-note >> text=Added 2 accounts from following_accounts.csv.');
+    await settle(mine, 15);
+    assert.equal(await text(mine, '.home-status'), 'Posts of 5 of the 7 accounts you follow in this browser, from 4 servers.');
+    assert.match(await text(mine, '.home-failed'), new RegExp(`@nobody@${hostB.replace(/\./g, '\\.')} was not found`));
+    const stored = await mine.evaluate(() => JSON.parse(localStorage.getItem('traversodon:follows')));
+    assert.deepEqual(stored.slice(0, 2), [{ actor: mock.gina, handle: `@gina@${hostB}` }, { handle: `@nobody@${hostB}` }]);
+
+    // A change in another tab shows at once.
+    const other = await tabs.newPage();
+    await other.goto(`${APP}?profile=${encodeURIComponent(mock.gina)}`);
+    await other.waitForSelector('.profile-head .follow-here[aria-pressed="true"]');
+    await other.click('.follow-here');
+    await other.waitForSelector('.profile-head .follow-here[aria-pressed="false"]');
+    assert.equal(await text(other, '.follow-here'), 'Add to your timeline');
+    await settle(mine, 5);
+    await other.close();
+
+    // The list stays after a reload, and a profile's home timeline can be added to it.
+    await mine.reload();
+    await settle(mine, 5);
+    await mine.goto(`${APP}?home=${encodeURIComponent(mock.hank)}`);
+    await mine.waitForSelector('.home-copy.ready .copy:enabled', { timeout: 30000 });
+    assert.equal(await text(mine, '.home-copy .copy'), 'Add these 3 accounts to your timeline');
+    await mine.click('.home-copy .copy');
+    assert.equal(await text(mine, '.copy-note'), 'Added 2 accounts. 1 was on it already. Open your timeline');
+    await mine.click('.copy-note a');
+    await settle(mine, 6);
+    assert.ok((await contents(mine)).includes('Ivy posts from an actor URL without a username'));
+    await tabs.close();
 
     // On a short screen, a boosted post below the fold is only fetched once its card nears the viewport.
     const short = await browser.newPage({ viewport: { width: 1280, height: 300 } });

@@ -314,7 +314,27 @@ label { display: block; font-size: 14px; font-weight: 500; margin: 8px 0 4px; }
 .home-failed ul { margin: 6px 0; padding-left: 20px; }
 .home-note { font-size: 13px; margin: 6px 0 2px; }
 .top .home-form { margin-top: 4px; }
+.local-note { margin: 0; align-self: center; flex: 1 1 16em; }
 .ghost-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; text-decoration: none; font-size: 14px; background: var(--card); margin-bottom: 6px; }
+button.ghost-btn { min-height: 0; font: 500 14px Geist, system-ui, sans-serif; line-height: 1.55; color: var(--ink); }
+.follow-here[aria-pressed="true"] { border-color: var(--acc); }
+.follow-here[aria-pressed="true"]::before { content: "\2713"; color: var(--acc); }
+/* Reserved from the start, so that the posts below do not move when it shows. */
+.home-copy { margin: 6px 0; font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.home-copy:not(.ready) { visibility: hidden; }
+.home-copy .copy { min-height: 36px; font-size: 14px; padding: 0 12px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.follows { border-bottom: 1px solid var(--line); font-size: 14px; }
+.follows summary { cursor: pointer; padding: 10px 0; font-weight: 500; }
+.follows[open] summary { padding-bottom: 4px; }
+.follows .row { margin: 6px 0; }
+.follows .row button { min-height: 38px; font-size: 14px; padding: 0 12px; }
+.follows .row input { min-height: 38px; font-size: 15px; }
+.follow-note { min-height: 1.55em; margin: 6px 0; }
+.follow-about { font-size: 13px; margin: 6px 0 10px; }
+.follow-list { list-style: none; margin: 0 0 12px; padding: 0; max-height: 50vh; overflow: auto; border-top: 1px solid var(--line); }
+.follow-list li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.follow-list a { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
+.follow-list .remove { min-height: 30px; padding: 0 10px; font-size: 13px; flex: none; }
 .display-name { font-size: 22px; margin: 10px 0 0; }
 .profile-head .acct { color: var(--muted); margin: 0; overflow-wrap: anywhere; }
 .bio { margin-top: 10px; overflow-wrap: anywhere; }

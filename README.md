@@ -8,7 +8,7 @@ The name combines link traversal with the "-odon" (tooth) ending of mastodon; Tr
 
 ## The client
 
-Pick an example thread or profile, or paste a post link, a profile link or `@user@server`. The client opens over the page and works like a small Mastodon client: click through from a profile to a post, to a reply, to its author on another server, and back. **Exit** in the top left returns to the examples; the browser's back and forward buttons work, and every view has its own link (`?post=<link>`, `?profile=<link>` or `?home=<link>`).
+Pick an example thread or profile, or paste a post link, a profile link or `@user@server`. The client opens over the page and works like a small Mastodon client: click through from a profile to a post, to a reply, to its author on another server, and back. **Exit** in the top left returns to the examples; the browser's back and forward buttons work, and every view has its own link (`?post=<link>`, `?profile=<link>`, `?home=<link>`, or `?home=local` for your timeline).
 
 What each view reads, all with Comunica through one shared cache:
 
@@ -58,6 +58,17 @@ Reading every account of a large following list is slow because the client asks 
 - Accounts on servers that also refuse unsigned requests for outboxes (authorized fetch) are listed as unreadable. For actors that mastodon.social refuses, the client takes the name and avatar from its Mastodon API and reads the outbox anyway.
 - Posts for followers only, which are not in public outboxes. Replies to accounts you do not follow do show, unlike on Mastodon.
 - Profiles that hide whom they follow only show their own posts.
+
+## Your timeline: following in the browser
+
+The home timeline above needs a profile whose following list is public. **Your timeline** (`?home=local`, linked from the landing page) needs no account on any server: it reads the accounts you follow in this browser, with the same machinery: the lazy merge, the first paint, the new posts button and the checks for new posts.
+
+- **Add to your timeline** on a profile adds that account, and the same button removes it again. The account is not told.
+- A profile's home timeline offers to add the profile and every account it follows. On your timeline, **Add with whom they follow** does the same for any `@user@server` or profile link, and **Add** adds one account.
+- **Export** downloads the list as an ActivityStreams `OrderedCollection` of actor IRIs, the shape of a `following` collection. **Import a file** takes such a collection (an export, or a saved following collection), a JSON list, or the `following_accounts.csv` that Mastodon exports, which holds handles. A handle gets its actor from WebFinger when the timeline first reads it, and the list keeps that actor.
+- Changes show at once: a removed account's posts leave the screen, and an added account's posts join like a late outbox, behind the new posts button when they would land on or above the screen. A change in another tab of the same browser shows too.
+
+The list is kept in `localStorage` under `traversodon:follows`, so it stays in this browser: export it to move it to another one. Posts for followers only stay out of reach, since nothing signs the requests.
 
 ## The server's thread list, and when traversal is still needed
 
