@@ -9,11 +9,12 @@ const sec = ms => `${(ms / 1000).toFixed(1)} s`;
 const PHASE_TEXT = { walk: 'Following reply links', context: 'Reading the home server\u2019s list', 'origin-api': 'Asking the origin server\u2019s Mastodon API', home: 'Asking your server', probe: 'Checking the replies the walk missed' };
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 // A post is drawn once its own document is parsed, with its media and content warning, so that it does not grow later.
-// A slow parse holds it back this long at most.
+// A slow parse holds it back this long at most, and the first paint of the replies this long.
 const PARSE_WAIT = 2000;
+const FIRST_PAINT_PARSE_WAIT = 500;
 // Replies are drawn together once the thread has loaded, or this long after the first of them arrived. Until then the
 // post, the posts above it and placeholders show.
-const FIRST_PAINT_WAIT = 3000;
+const FIRST_PAINT_WAIT = 2000;
 const PLACEHOLDERS = 3;
 export const LIST_KEY = 'xray:thread-list';
 const useList = () => localStorage.getItem(LIST_KEY) !== 'off';
@@ -136,15 +137,21 @@ export function threadView(ctx, input) {
         e.parsed = true;
         schedule(true);
       };
-      setTimeout(drawn, PARSE_WAIT);
-      // The walk already fetched this document, so the query is answered from the cache.
-      ctx.client.note(p.url, { signal: ac.signal }).then(n => {
-        if (n.author) e.note = n;
-      }, () => {}).then(() => {
-        e.settled = true;
+      // A post whose server refused it, drawn from what its server's API said, is not read again.
+      if (p.readable === false && p.apiContent != null) {
+        e.settled = e.parsed = true;
         askAuthor(e);
-        drawn();
-      });
+      } else {
+        setTimeout(drawn, PARSE_WAIT);
+        // The walk already fetched this document, so the query is answered from the cache.
+        ctx.client.note(p.url, { signal: ac.signal }).then(n => {
+          if (n.author) e.note = n;
+        }, () => {}).then(() => {
+          e.settled = true;
+          askAuthor(e);
+          drawn();
+        });
+      }
     }
     schedule(true);
   }
@@ -243,12 +250,16 @@ export function threadView(ctx, input) {
   function paintPosts() {
     // The first paint holds nothing back, and draws every reply found until it was due, once parsed.
     const frozen = painted && !releasing;
-    if (dueAt == null && (paintDue || walked || (rootStatus != null && rootStatus !== 200))) dueAt = performance.now();
-    painted ||= dueAt != null && ![...entries.values()].some(x => !x.parsed && x.born <= dueAt);
-    // The post and the posts above it are drawn together, and the placeholders then go below them, so that nothing
-    // that shows is pushed down. They are all known once the replies are looked for.
+    if (dueAt == null && (paintDue || walked || (rootStatus != null && rootStatus !== 200))) {
+      dueAt = performance.now();
+      setTimeout(() => schedule(true), FIRST_PAINT_PARSE_WAIT);
+    }
+    const parseWaited = performance.now() - dueAt >= FIRST_PAINT_PARSE_WAIT;
+    painted ||= dueAt != null && ![...entries.values()].some(x => !x.parsed && x.born <= dueAt && (x.early || !parseWaited));
+    // The opened post is drawn once parsed, and the posts above it with it or after it, where the steady anchor makes
+    // room for them. The placeholders go below it, so that nothing that shows is pushed down.
     const early = [...entries.values()].filter(x => x.early);
-    const earlyReady = painted || (walkStart != null && early.every(x => x.parsed));
+    const earlyReady = painted || entries.get(focus)?.parsed || (walkStart != null && early.every(x => x.parsed));
     const shown = frozen ? [...list.children].filter(li => {
       const r = li.getBoundingClientRect();
       return r.bottom > 0 && r.top < innerHeight;
@@ -267,7 +278,8 @@ export function threadView(ctx, input) {
       if (!nodes.has(url)) {
         const why = depth > skip ? skipWhy : !e.parsed ? 'parsing' : !painted && (!e.early || !earlyReady) ? 'first paint' : inside && !e.checked ? 'held' : null;
         if (why) {
-          if (depth <= skip) [skip, skipWhy] = [depth, why];
+          // The opened post does not wait for the posts above it.
+          if (depth <= skip && (painted || !e.early || url === focus)) [skip, skipWhy] = [depth, why];
           if (why === 'parsing') parsing++;
           if (why === 'held') held++;
           continue;

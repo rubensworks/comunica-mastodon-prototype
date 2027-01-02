@@ -717,9 +717,18 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     assert.ok(Math.abs(await focusTop() - before) < 1, `the opened reply did not move (${before} px, then ${await focusTop()} px)`);
     assert.deepEqual(await low.$$eval('.thread .status .content', els => els.map(e => e.textContent.split(' ')[0])), ['Root', 'Erin', 'Bob'], 'the late reply went above it');
     // Opened at a reply that its server only shows to signed requests, the view still shows it in focus, from that server's API.
+    // It is drawn from the API at once, not after another read of its own document, and the root then lands above it.
+    mock.state.delays.set(mock.carol, 3000);
+    const opened = Date.now();
     await low.goto(`${APP}?post=${encodeURIComponent(`${mock.C}/@carol/3`)}`);
+    await low.waitForSelector('.thread .status.focus');
+    assert.ok(Date.now() - opened < 1800, `the opened reply showed after ${Date.now() - opened} ms`);
+    await low.waitForTimeout(500);
+    const carolTop = await focusTop();
     await low.waitForSelector('.reach-run:enabled', { timeout: 60000 });
     assert.match(await text(low, '.thread .status.focus'), /Carol replies to Alice/);
+    assert.ok(Math.abs(await focusTop() - carolTop) < 1, 'the opened reply stayed in place');
+    mock.state.delays.delete(mock.carol);
     await low.close();
     mock.docs[mock.ctx].first.items = listed;
     delete mock.docs[erin];
