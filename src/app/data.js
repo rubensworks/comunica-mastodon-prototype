@@ -63,6 +63,7 @@ export const Q = {
     ?note as:attachment ?media . ?media as:url ?src .
     OPTIONAL { ?media as:mediaType ?mediaType }
     OPTIONAL { ?media as:name ?alt }
+    OPTIONAL { ?media as:width ?width ; as:height ?height }
   }
 }`,
 };
@@ -228,7 +229,9 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     for (const r of rows) {
       const n = notes.get(r.note) ?? notes.set(r.note, { url: r.note, media: [] }).get(r.note);
       if (r.src) {
-        if (!n.media.some(m => m.src === r.src)) n.media.push({ src: r.src, type: r.mediaType ?? '', alt: r.alt ?? '' });
+        if (!n.media.some(m => m.src === r.src)) {
+          n.media.push({ src: r.src, type: r.mediaType ?? '', alt: r.alt ?? '', width: num(r.width), height: num(r.height) });
+        }
         continue;
       }
       n.author ??= r.author;

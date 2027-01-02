@@ -25,6 +25,14 @@ test('holds back items that an unread page could still precede', () => {
   assert.deepEqual(objects(t), ['a9', 'a8', 'b7', 'a5', 'b2', 'a1']);
 });
 
+test('keeps items that are already shown when a new source moves the horizon above them', () => {
+  const t = createTimeline();
+  t.add('a', [item('a3', 3), item('a1', 1)], false);
+  t.add('b', [item('b9', 9), item('b8', 8)], true);
+  assert.deepEqual(objects(t), ['b9', 'b8']);
+  assert.deepEqual(t.visible(i => i.object === 'a3').map(i => i.object), ['b9', 'b8', 'a3']);
+});
+
 test('fetches the source with the newest oldest item first', () => {
   const t = createTimeline();
   t.add('a', [item('a4', 4)], true);

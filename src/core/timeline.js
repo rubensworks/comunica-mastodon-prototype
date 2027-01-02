@@ -24,9 +24,10 @@ export function createTimeline() {
       s.more = more;
       sources.set(source, s);
     },
-    visible() {
+    // Final items, plus those `keep` holds on to although an unread page could now precede them.
+    visible(keep = () => false) {
       const h = horizon();
-      return [...items.values()].filter(i => i.time >= h)
+      return [...items.values()].filter(i => i.time >= h || keep(i))
         .sort((a, b) => b.time - a.time || (a.object < b.object ? -1 : 1));
     },
     // The source whose next page moves the horizon, if any.

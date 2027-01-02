@@ -28,6 +28,26 @@ const shot = (page, name) => process.env.SHOTS && page.screenshot({ path: path.j
 const text = (page, sel) => page.textContent(sel).then(t => t.replace(/\s+/g, ' ').trim());
 const count = (page, sel) => page.locator(sel).count();
 const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
+// While a home timeline loads, the posts shown first stay where they are, and later ones that would land on or above
+// the screen wait behind the new posts button. Showing them gives the whole timeline.
+async function loadHome(page, posts) {
+  await page.waitForSelector('.home-view .timeline > li', { timeout: 30000 });
+  const spots = () => page.$$eval('.home-view .timeline > li', els => els.map((e, i) => {
+    e.dataset.e2e ??= String(i);
+    return [e.dataset.e2e, e.getBoundingClientRect().top];
+  }));
+  const first = await spots();
+  await page.waitForFunction(() => /^Posts of/.test(document.querySelector('.home-status').textContent)
+    && !document.querySelector('.home-view .timeline .loading'), null, { timeout: 30000 });
+  await page.waitForTimeout(300);
+  const later = new Map(await spots());
+  for (const [id, top] of first) assert.equal(later.get(id), top, `post ${id}, shown first, did not move`);
+  const held = await page.isVisible('.new-posts button');
+  if (held) await page.click('.new-posts button');
+  await page.waitForFunction(n => document.querySelectorAll('.home-view .timeline .status').length === n && document.querySelector('.home-view .more').hidden
+    && document.querySelector('.new-posts').hidden && !document.querySelector('.home-view .timeline .loading'), posts, { timeout: 30000 });
+  return held;
+}
 
 (async () => {
   const { startMockFediverse } = await import('./mock-fediverse.mjs');
@@ -88,8 +108,7 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
     await home.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('local proxy'));
     await home.fill('#home-input', ruben);
     await home.click('#home');
-    await home.waitForFunction(() => document.querySelectorAll('.home-view .timeline .status').length === 9 && document.querySelector('.home-view .more').hidden
-      && !document.querySelector('.home-view .timeline .loading'), null, { timeout: 30000 });
+    assert.ok(await loadHome(home, 9), 'posts newer than the first ones shown waited behind the button');
     assert.deepEqual(routeOf(home), { home: ruben });
     assert.equal(await text(home, '.col-title'), 'Home of Ruben');
     assert.equal(await text(home, '.home-status'), 'Posts of Ruben and 4 of the 5 accounts they follow, from 4 servers.');
@@ -133,8 +152,7 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
     const sentAgain = [];
     again.on('request', r => sentAgain.push(decodeURIComponent(r.url())));
     await again.goto(`${APP}?home=${encodeURIComponent(ruben)}`);
-    await again.waitForFunction(() => document.querySelectorAll('.home-view .timeline .status').length === 9 && document.querySelector('.home-view .more').hidden
-      && !document.querySelector('.home-view .timeline .loading'), null, { timeout: 30000 });
+    await loadHome(again, 9);
     assert.equal(await text(again, '.home-status'), 'Posts of Ruben and 4 of the 5 accounts they follow, from 4 servers.');
     assert.deepEqual(await again.$$eval('.home-view .timeline .status .content', els => els.map(e => e.textContent.trim())), posts.map(p => p[1]), 'the same timeline');
     const askedAgain = u => sentAgain.some(s => s.endsWith(u));

@@ -79,6 +79,23 @@ test('reads paged following lists, linked or embedded, and hidden ones', async t
   assert.deepEqual(await c.members(`${h.B}/missing`), { status: 404, total: null, members: [] });
 });
 
+test('reads the stated size of attachments, so cards can reserve their space', async t => {
+  const note = (B, n, attachment) => ({ id: `${B}/n/${n}`, type: 'Note', attributedTo: `${B}/u/1`, published: `2027-01-0${n}T00:00:00Z`, content: `Post ${n}`, attachment });
+  const h = await serve(B => ({
+    [`${B}/outbox?page=1`]: {
+      id: `${B}/outbox?page=1`, type: 'OrderedCollectionPage',
+      orderedItems: [
+        { id: `${B}/a/2`, type: 'Create', published: '2027-01-02T00:00:00Z', object: note(B, 2, [{ type: 'Document', mediaType: 'image/jpeg', url: `${B}/m/2.jpg`, name: 'A possum', width: 1125, height: 1398 }]) },
+        { id: `${B}/a/1`, type: 'Create', published: '2027-01-01T00:00:00Z', object: note(B, 1, [{ type: 'Document', mediaType: 'image/png', url: `${B}/m/1.png` }]) },
+      ],
+    },
+  }));
+  t.after(h.close);
+  const pg = await createClient({ proxy: null }).page(`${h.B}/outbox?page=1`);
+  assert.deepEqual(pg.notes.get(`${h.B}/n/2`).media, [{ src: `${h.B}/m/2.jpg`, type: 'image/jpeg', alt: 'A possum', width: 1125, height: 1398 }]);
+  assert.deepEqual(pg.notes.get(`${h.B}/n/1`).media, [{ src: `${h.B}/m/1.png`, type: 'image/png', alt: '', width: null, height: null }]);
+});
+
 test('ignores a claimed handle that WebFinger on its domain does not confirm', async t => {
   const mock = await startMockFediverse();
   t.after(mock.close);

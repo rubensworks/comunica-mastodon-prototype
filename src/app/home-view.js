@@ -23,9 +23,10 @@ export function homeView(ctx, input) {
   el.className = 'view home-view';
   el.innerHTML = `<section class="home-head pad">
       <p class="home-status">Reading the profile\u2026</p>
-      <details class="home-failed" hidden><summary></summary><ul></ul></details>
+      <details class="home-failed none"><summary></summary><ul></ul></details>
       <p class="home-note muted">Read in your browser from the public outbox of each account, newest first, without a server of your own. Posts for followers only are not included.</p>
     </section>
+    <div class="new-posts" hidden><button type="button"></button></div>
     <ol class="timeline" aria-label="Posts"></ol>
     <div class="more-box"><button type="button" class="ghost more" hidden>Show older posts</button></div>`;
   const $q = sel => el.querySelector(sel);
@@ -37,6 +38,8 @@ export function homeView(ctx, input) {
   const emptyPages = new Map();
   const infos = new Map();
   const cards = new Map();
+  const keys = new WeakMap();
+  let shownCount = 0;
   const failed = [];
   let me = null;
   const followed = [];
@@ -65,7 +68,7 @@ export function homeView(ctx, input) {
       ? `Reading the accounts that ${meLink()} follows: ${read} of ${expected}\u2026`
       : `Posts of ${meLink()} and ${ok} of the ${followed.length} accounts they follow, from ${servers} server${servers === 1 ? '' : 's'}.`);
     const box = $q('.home-failed');
-    box.hidden = !failed.length;
+    box.classList.toggle('none', !failed.length);
     box.querySelector('summary').textContent = `${failed.length} could not be read`;
     box.querySelector('ul').innerHTML = failed.map(f => `<li>${navLink('profile', f.actor, esc(handle(f.actor, infos.get(f.actor))))} ${esc(f.why)}</li>`).join('');
   }
@@ -76,31 +79,95 @@ export function homeView(ctx, input) {
     if (keep) memory.set(actor, { why: reason, info: keptInfo(infos.get(actor)) });
   }
 
-  // The newest final posts in timeline order. A late outbox inserts posts and pushes the oldest off the end,
-  // so posts do not vanish mid-list. Cards keep their element, so moving them does not refetch.
-  function render() {
-    const list = $q('.timeline');
-    const visible = timeline.visible();
-    let at = list.firstElementChild;
-    for (const item of visible.slice(0, target)) {
-      const key = `${item.source} ${item.id ?? item.object}`;
-      let li = cards.get(key);
-      if (!li) {
-        li = document.createElement('li');
-        cards.set(key, li);
-        outboxItem(ctx, li, item, item.note, infos.get(item.source), signal);
+  const keyOf = item => `${item.source} ${item.id ?? item.object}`;
+
+  // A card above the screen that changes height, such as a boosted post that loads, would move the screen: scroll by as much.
+  const heights = new WeakMap();
+  const resizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
+    let by = 0;
+    for (const e of entries) {
+      if (!e.target.isConnected) {
+        heights.delete(e.target);
+        continue;
       }
-      if (li === at) at = at.nextElementSibling;
-      else list.insertBefore(li, at);
+      const h = e.borderBoxSize[0].blockSize;
+      const was = heights.get(e.target);
+      heights.set(e.target, h);
+      if (was !== undefined && e.target.getBoundingClientRect().top < 0) by += h - was;
+    }
+    if (by) scrollBy(0, by);
+  });
+  resizes?.observe($q('.home-head'));
+
+  // Cards keep their element, so moving them does not refetch. The first held cards load at once, so the screen that
+  // the new posts button opens is whole; the rest load as they near the viewport, like any card.
+  function card(key, item, eager = false) {
+    let li = cards.get(key);
+    if (!li) {
+      li = document.createElement('li');
+      cards.set(key, li);
+      keys.set(li, key);
+      outboxItem(ctx, li, item, item.note, infos.get(item.source), signal, { eager });
+      resizes?.observe(li);
+    }
+    return li;
+  }
+
+  // The newest final posts in timeline order, without moving anything on or above the screen: a late post that would
+  // land there waits behind the new posts button, and a post there stays although a late outbox now precedes it.
+  // Below the screen, posts come and go as the timeline fills. The button starts over from the top.
+  function render({ release = false } = {}) {
+    const list = $q('.timeline');
+    const fixed = new Set(release ? [] : [...list.children].filter(li => li.getBoundingClientRect().top < innerHeight));
+    const kept = new Set([...fixed].map(li => keys.get(li)));
+    const visible = timeline.visible(item => kept.has(keyOf(item)));
+    const listed = new Set(visible.map(keyOf));
+    let keptLeft = visible.filter(item => kept.has(keyOf(item))).length;
+    let held = 0;
+    let at = list.firstElementChild;
+    // Cards whose post left the timeline, such as one boosted again since, go unless they are on or above the screen.
+    const skip = () => {
+      while (at && !listed.has(keys.get(at))) {
+        const gone = at;
+        at = at.nextElementSibling;
+        if (!fixed.has(gone)) gone.remove();
+      }
+    };
+    shownCount = 0;
+    for (const item of visible) {
+      if (shownCount >= target && !keptLeft) break;
+      const key = keyOf(item);
+      skip();
+      const had = cards.get(key);
+      if (had?.parentNode === list) {
+        if (had === at) at = at.nextElementSibling;
+        else list.insertBefore(had, at);
+        if (kept.has(key)) keptLeft--;
+        shownCount++;
+      } else if (fixed.has(at)) {
+        card(key, item, held < PAGE);
+        held++;
+      } else {
+        list.insertBefore(card(key, item), at);
+        shownCount++;
+      }
     }
     while (at) {
       const gone = at;
       at = at.nextElementSibling;
-      gone.remove();
+      if (!fixed.has(gone)) gone.remove();
     }
-    $q('.more').hidden = visible.length <= target && timeline.limiting() === null;
+    const pill = $q('.new-posts');
+    pill.hidden = !held;
+    pill.firstElementChild.textContent = `Show ${held} new post${held === 1 ? '' : 's'}`;
+    $q('.more').hidden = held > 0 || (visible.length <= shownCount && timeline.limiting() === null);
     recheckEnd();
   }
+
+  $q('.new-posts button').onclick = () => {
+    render({ release: true });
+    scrollTo(0, 0);
+  };
 
   // Whether the page could be read. A remembered first page that fails is not a failure of the account yet.
   async function readPage(actor, url, priority, { remembered = false } = {}) {
@@ -173,6 +240,7 @@ export function homeView(ctx, input) {
     }
   }
 
+  // Filling asks for final posts, not shown ones: held posts may be newer than months of an outbox still unread.
   const wanting = () => !signal.aborted && timeline.visible().length < target && timeline.limiting() !== null;
 
   // Reads further pages of the outbox that holds back the timeline, until enough posts show.
@@ -208,13 +276,16 @@ export function homeView(ctx, input) {
   const endObserver = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(([e]) => {
     if (e.isIntersecting) grow();
   }, { rootMargin: '100% 0px' });
-  signal.addEventListener('abort', () => endObserver?.disconnect(), { once: true });
+  signal.addEventListener('abort', () => {
+    endObserver?.disconnect();
+    resizes?.disconnect();
+  }, { once: true });
   function recheckEnd() {
     endObserver?.unobserve(end);
     endObserver?.observe(end);
   }
   function grow() {
-    if (signal.aborted || $q('.timeline').children.length < target) return;
+    if (signal.aborted || shownCount < target) return;
     if (timeline.visible().length <= target && timeline.limiting() === null) return;
     target += PAGE;
     render();

@@ -95,14 +95,16 @@ export function clean(html) {
   return out.join('');
 }
 
+// A single image or video takes the size its server states, so the card does not grow once it loads.
 function media(list, sensitive) {
   if (!list?.length) return '';
+  const ratio = m => (list.length === 1 && m.width > 0 && m.height > 0 ? ` style="aspect-ratio: ${m.width} / ${m.height}"` : '');
   const item = m => {
     const src = esc(m.src);
     const alt = esc(m.alt);
-    if (m.type.startsWith('video/')) return `<video src="${src}" controls preload="none" playsinline aria-label="${alt}"></video>`;
+    if (m.type.startsWith('video/')) return `<video src="${src}" controls preload="none" playsinline aria-label="${alt}"${ratio(m)}></video>`;
     if (m.type.startsWith('audio/')) return `<audio src="${src}" controls preload="none" aria-label="${alt}"></audio>`;
-    return `<a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="${alt}" loading="lazy" referrerpolicy="no-referrer"></a>`;
+    return `<a href="${src}" target="_blank" rel="noopener"${ratio(m)}><img src="${src}" alt="${alt}" loading="lazy" referrerpolicy="no-referrer"></a>`;
   };
   const grid = `<div class="media n${Math.min(list.length, 4)}">${list.slice(0, 4).map(item).join('')}</div>`;
   return sensitive ? `<div class="hider"><button type="button" class="reveal">Sensitive media: show</button>${grid}</div>` : grid;
