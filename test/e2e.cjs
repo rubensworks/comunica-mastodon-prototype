@@ -167,6 +167,45 @@ async function loadHome(page, posts) {
     assert.ok(!sentAgain.some(s => s.includes('carol')), 'and nothing for an account that was refused');
     await home.close();
 
+    // While the tab is visible, each account's first page is read again. A new post waits behind the button, and pages
+    // that did not change come back as 304s, directly and through the proxy.
+    const live = await newPage();
+    await live.clock.install();
+    const liveSent = [];
+    live.on('request', r => liveSent.push(decodeURIComponent(r.url())));
+    await live.goto(`${APP}?home=${encodeURIComponent(ruben)}`);
+    await loadHome(live, 9);
+    const tops = () => live.$$eval('.home-view .timeline > li', els => els.map(e => [e.textContent, e.getBoundingClientRect().top]));
+    const shown = await tops();
+    const alicePage = `${mock.A}/users/alice/outbox?page=true`;
+    const fresh = { id: `${alice}/statuses/9`, type: 'Note', attributedTo: alice, content: '<p>Alice posts while the tab is open</p>', published: new Date().toISOString() };
+    mock.docs[alicePage].orderedItems.unshift({ id: `${fresh.id}/activity`, type: 'Create', actor: alice, published: fresh.published, object: fresh });
+    const unchanged = mock.state.notModified.length;
+    await live.clock.fastForward('01:10:00');
+    await live.waitForFunction(() => document.querySelector('.new-posts button')?.textContent === 'Show 1 new post' && !document.querySelector('.new-posts').hidden, null, { timeout: 15000 });
+    assert.deepEqual(await tops(), shown, 'nothing on the screen moved');
+    const revalidated = url => mock.state.notModified.slice(unchanged).includes(url);
+    const eveChecked = `${mock.S}/ap/eve/outbox/page/1`;
+    const bobChecked = `${mock.B}/users/bob/outbox`;
+    for (let i = 0; i < 50 && !(revalidated(eveChecked) && revalidated(bobChecked)); i++) await live.waitForTimeout(200);
+    assert.ok(revalidated(eveChecked), 'an unchanged page read directly came back as a 304');
+    assert.ok(revalidated(bobChecked), 'so did one read through the proxy');
+    await live.click('.new-posts button');
+    await live.waitForFunction(() => document.querySelector('.home-view .timeline .status .content')?.textContent.includes('Alice posts while the tab is open'));
+    const hide = hidden => live.evaluate(h => {
+      Object.defineProperty(document, 'visibilityState', { value: h ? 'hidden' : 'visible', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+    await hide(true);
+    const whileHidden = liveSent.length;
+    await live.clock.fastForward('02:00:00');
+    await live.waitForTimeout(1000);
+    assert.equal(liveSent.length, whileHidden, 'a hidden tab checks nothing');
+    await hide(false);
+    for (let i = 0; i < 50 && liveSent.length === whileHidden; i++) await live.waitForTimeout(200);
+    assert.ok(liveSent.length > whileHidden, 'and checks what is overdue once it is visible again');
+    await live.close();
+
     // An account whose actor URL holds only an id, like newer mastodon.social accounts, is read through its API by that id.
     const byId = await newPage();
     const sentById = [];

@@ -1,6 +1,6 @@
 // Everything the client shows is read here: Comunica queries over ActivityPub documents, through one cached fetcher.
 import { QueryEngine } from '@comunica/query-sparql';
-import { createFetcher, QUERY_CONTEXT, oneAtATimePerSource } from '../core/fetcher.js';
+import { createFetcher, QUERY_CONTEXT, AP_ACCEPT, oneAtATimePerSource } from '../core/fetcher.js';
 import { walkThread } from '../core/reach.js';
 
 const PREFIX = `PREFIX as: <https://www.w3.org/ns/activitystreams#>
@@ -71,6 +71,9 @@ export const Q = {
 const toRow = b => Object.fromEntries([...b].map(([k, v]) => [k.value, v.value]));
 const isIri = v => /^https?:\/\//.test(v ?? '');
 const num = v => (v == null || v === '' ? null : Number(v));
+const hex = buf => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+// Only secure contexts can hash; elsewhere every page read again counts as changed.
+const digest = body => globalThis.crypto?.subtle?.digest('SHA-256', body).then(hex, () => null) ?? Promise.resolve(null);
 const WEBFINGER_TYPES = ['application/activity+json', 'application/ld+json; profile="https://www.w3.org/ns/activitystreams"'];
 
 // user@host from an acct, a profile page link or a Mastodon-style actor URL.
@@ -332,7 +335,24 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     return st && (st.uri === url || st.url === url) && Number.isFinite(st.replies_count) ? st.replies_count : null;
   }
 
+  // Reads a document again from its server, through the browser's cache, so that servers with validators can answer 304.
+  // Whether it changed since it was last read; if so, the next query over it reads the new version.
+  const digests = new Map();
+  async function reread(url, { signal, priority = 'low' } = {}) {
+    if (!digests.has(url)) {
+      const last = await fetcher.stored(url);
+      digests.set(url, last?.status === 200 ? await digest(last.body) : null);
+    }
+    const res = await fetcher.forTag('refresh', { fresh: true, signal, priority })(url, { headers: { accept: AP_ACCEPT } });
+    if (res.status !== 200) throw new Error(`${new URL(url).host} answered HTTP ${res.status}`);
+    const now = await digest(await res.arrayBuffer());
+    const changed = !now || now !== digests.get(url);
+    digests.set(url, now);
+    if (changed) await engine.invalidateHttpCache(url);
+    return changed;
+  }
+
   const thread = (url, opts) => walkThread(url, { ...opts, fetcher, onQuery });
 
-  return { fetcher, statusOf, routeOf, profile, note, notesIn, author, refusedAuthor, members, outbox, page, thread, api, replyCount };
+  return { fetcher, statusOf, routeOf, profile, note, notesIn, author, refusedAuthor, members, outbox, page, reread, thread, api, replyCount };
 }

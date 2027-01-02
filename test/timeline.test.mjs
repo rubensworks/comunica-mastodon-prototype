@@ -64,3 +64,15 @@ test('treats items without a date as the oldest', () => {
   t.add('a', [{ object: 'undated' }, item('a2', 2)], false);
   assert.deepEqual(objects(t), ['a2', 'undated']);
 });
+
+test('puts the new items of a first page read again on top, without touching the pages still to read', () => {
+  const t = createTimeline();
+  t.add('a', [item('a5', 5), item('a4', 4)], true);
+  t.add('b', [item('b3', 3)], false);
+  assert.equal(t.refresh('b', [item('b9', 9), item('b3', 3)]), 1, 'one item b did not have');
+  assert.deepEqual(objects(t), ['b9', 'a5', 'a4'], 'b3 still waits for the next page of a');
+  assert.equal(t.limiting(), 'a');
+  assert.equal(t.refresh('b', [item('b9', 9), item('b3', 3)]), 0);
+  assert.equal(t.refresh('c', [item('c8', 8)]), 1, 'a source read only by refreshing has no more pages');
+  assert.deepEqual(objects(t), ['b9', 'c8', 'a5', 'a4']);
+});

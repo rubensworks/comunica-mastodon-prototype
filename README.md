@@ -36,6 +36,10 @@ A post only shows once no outbox can still hold a newer unread post. The outbox 
 
 The client remembers for a day, on this device only, what it learned about each followed account: its name and avatar and its first outbox page, or why it could not be read. A later visit reads the following list, then goes straight to each remembered first page, so it needs about one request per account instead of three. Within a visit, once a server refuses unsigned requests for one actor, the other accounts there come from its Mastodon API; after two refused outboxes and none read on a server, its other accounts are listed as unreadable without asking.
 
+While the tab is open and visible, the client checks the first outbox page of each account it could read again, and new posts wait behind the **Show N new posts** button like late ones. How often depends on how often the account posts, from the dates on its newest page counted up to now: every 5 minutes for an account that posts once an hour, and otherwise in proportion to the square root of that rate, between every 2 minutes and every hour. For a given number of requests, that makes new posts show soonest on average. A check that fails waits twice as long as the last one. Checks ask the browser's cache to revalidate, so servers that send an `ETag` or `Last-Modified`, such as Mastodon, Misskey and nginx, answer an unchanged page with a 304 without a body, also through the proxy, and a page that did not change is not parsed again. When every post on a first page is new, up to 3 more pages are read, so that none is skipped.
+
+On @TechConnectify@mas.to (56 readable accounts on Mastodon servers and Flipboard, all read through the proxy), that comes to about 180 checks an hour, where checking every account every 5 minutes would take 672. In 30 minutes with the tab open on 2027-01-02, 63 requests found 3 new posts. Of the 62 pages the proxy read, 48 came back as 304s, and 8 of the 14 full answers came from Flipboard, which sends no validators.
+
 Measured on 2027-01-01 through the local proxy, before the request savings above:
 
 | Profile | Follows | First posts | All accounts read | Requests | Readable |

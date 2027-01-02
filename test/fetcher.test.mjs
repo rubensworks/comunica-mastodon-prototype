@@ -181,3 +181,24 @@ test('refused kinds are remembered in storage for a day', async () => {
   assert.equal(proxyMemory(storage, () => now).has('m.example users/3'), false);
   assert.equal(proxyMemory({ getItem: () => 'not json', setItem: () => { throw new Error('full'); } }).has('x'), false, 'broken storage is ignored');
 });
+
+test('a fresh request revalidates with the server, and later requests share its answer', async () => {
+  let version = 1;
+  const inits = [];
+  const fetch = async (url, init) => {
+    inits.push(init);
+    return new Response(`{"v":${version}}`, { status: 200 });
+  };
+  const f = createFetcher({ fetch, cache: true });
+  const url = 'https://a.example/outbox?page=true';
+  assert.deepEqual(await (await f.forTag('outbox')(url)).json(), { v: 1 });
+  version = 2;
+  assert.deepEqual(await (await f.forTag('outbox')(url)).json(), { v: 1 }, 'from the cache');
+  assert.equal(new TextDecoder().decode((await f.stored(url, null)).body), '{"v":1}', 'what the cache holds, without asking');
+  assert.deepEqual(await (await f.forTag('refresh', { fresh: true })(url)).json(), { v: 2 });
+  assert.equal(inits[1].cache, 'no-cache', 'the browser cache revalidates instead of answering');
+  assert.equal(inits[0].cache, undefined);
+  assert.deepEqual(await (await f.forTag('outbox')(url)).json(), { v: 2 }, 'the fresh answer replaced the cached one');
+  assert.equal(inits.length, 2);
+  assert.equal(await f.stored('https://a.example/never'), null);
+});

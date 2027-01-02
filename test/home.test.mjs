@@ -117,3 +117,26 @@ test('ignores a claimed handle that WebFinger on its domain does not confirm', a
   assert.deepEqual(c.fetcher.log.filter(e => e.tag === 'webfinger').map(e => [new URL(e.url).searchParams.get('resource'), e.status]), [[`acct:alice@${A}`, 401], [`acct:ruben@${A}`, 200]]);
   assert.equal(await withContext(`${h.B}/local`), `@me@${new URL(h.B).host}`, 'a handle on the actor\u2019s own host needs no lookup');
 });
+
+test('reads a first page again, and only parses it once it has changed', async t => {
+  const create = (B, n) => ({
+    id: `${B}/a/${n}`, type: 'Create', published: `2027-01-0${n}T00:00:00Z`,
+    object: { id: `${B}/n/${n}`, type: 'Note', attributedTo: `${B}/u/1`, published: `2027-01-0${n}T00:00:00Z`, content: `Post ${n}` },
+  });
+  let docs;
+  const h = await serve(B => (docs = { [`${B}/outbox?page=true`]: { id: `${B}/outbox?page=true`, type: 'OrderedCollectionPage', orderedItems: [create(B, 1)] } }));
+  t.after(h.close);
+  const url = `${h.B}/outbox?page=true`;
+  const c = createClient({ proxy: null });
+  const network = () => c.fetcher.log.filter(e => !e.cached && e.url === url).length;
+  assert.deepEqual((await c.page(url)).items.map(i => i.object), [`${h.B}/n/1`]);
+  assert.equal(await c.reread(url), false, 'the same page');
+  assert.equal(network(), 2);
+  docs[url].orderedItems.unshift(create(h.B, 2));
+  assert.equal(await c.reread(url), true);
+  assert.deepEqual((await c.page(url)).items.map(i => i.object), [`${h.B}/n/2`, `${h.B}/n/1`], 'the new version');
+  assert.equal(network(), 3, 'read once more, then parsed from that answer');
+  assert.equal(await c.reread(url), false);
+  delete docs[url];
+  await assert.rejects(c.reread(url), /answered HTTP 404/);
+});

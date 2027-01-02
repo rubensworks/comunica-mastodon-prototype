@@ -51,6 +51,11 @@ export function createProxy({
     }
     const clientAccept = request.headers.get('accept') ?? '';
     const headers = { accept: /json/i.test(clientAccept) ? clientAccept : ACCEPT, 'user-agent': userAgent };
+    // The browser's cache revalidates a stored copy with these, so that an unchanged document comes back as a bodiless 304.
+    for (const h of ['if-none-match', 'if-modified-since']) {
+      const v = request.headers.get(h);
+      if (v) headers[h] = v;
+    }
 
     let upstream;
     try {
@@ -69,7 +74,7 @@ export function createProxy({
     const type = upstream.headers.get('content-type') ?? '';
     if (upstream.ok && !JSON_TYPE.test(type)) return reply(415, 'Only ActivityPub and JSON-LD documents are proxied');
     const out = new Headers(cors);
-    for (const h of ['content-type', 'link', 'cache-control']) {
+    for (const h of ['content-type', 'link', 'cache-control', 'etag', 'last-modified']) {
       const v = upstream.headers.get(h);
       if (v) out.set(h, v);
     }

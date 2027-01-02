@@ -7,9 +7,10 @@ The proxy:
 - only answers requests from the origins in `ALLOWED_ORIGINS` (`wrangler.toml`), so other sites can't use it;
 - only fetches public `https` URLs, also after redirects;
 - only passes on JSON responses (ActivityPub, JSON-LD), plus error statuses such as 401;
+- passes on `ETag`, `Last-Modified`, `If-None-Match` and `If-Modified-Since`, so that the browser's cache can revalidate a document through it, and an unchanged one comes back as a 304 without a body;
 - sends no cookies or credentials and identifies itself with `USER_AGENT`.
 
-The Origin check stops other websites, not scripts that fake the header. Cloudflare's free plan allows 100,000 requests a day; a large thread takes about 150.
+The Origin check stops other websites, not scripts that fake the header. Cloudflare's free plan allows 100,000 requests a day; a large thread takes about 150, and a home timeline of 75 follows left open takes about 180 an hour.
 
 ## Deploy from the Cloudflare dashboard
 

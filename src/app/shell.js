@@ -9,6 +9,7 @@ import { threadView } from './thread-view.js';
 const TAGS = {
   walk: 'Reply walk', root: 'Thread root', post: 'Post', profile: 'Profile', counts: 'Counts', outbox: 'Posts', boost: 'Boosted post',
   author: 'Author', followed: 'Followed account', following: 'Following list', webfinger: 'WebFinger', listed: 'Listed post', 'api-fallback': 'Mastodon API', 'reply-count': 'Reply count (API)', context: 'Thread list', 'origin-api': 'Reachability', home: 'Your server', probe: 'Reachability',
+  refresh: 'New posts check',
 };
 const SPARK_BUCKETS = 30;
 const SPARK_MS = 400;

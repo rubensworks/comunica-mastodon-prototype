@@ -36,6 +36,23 @@ test('passes on refusals such as 401 for servers that require signed requests', 
   assert.equal(res.headers.get('access-control-allow-origin'), PAGE);
 });
 
+test('passes validators both ways, so that the browser cache can revalidate through the proxy', async () => {
+  const etag = 'W/"abc"';
+  const fetch = async (url, init) => new Response(init.headers['if-none-match'] === etag ? null : '{"id":"x"}', {
+    status: init.headers['if-none-match'] === etag ? 304 : 200,
+    headers: { 'content-type': 'application/activity+json', etag, 'last-modified': 'Sat, 02 Jan 2027 08:00:00 GMT', 'cache-control': 'max-age=60, public' },
+  });
+  const handle = createProxy({ fetch });
+  const first = await ask(handle, NOTE);
+  assert.equal(first.headers.get('etag'), etag);
+  assert.equal(first.headers.get('last-modified'), 'Sat, 02 Jan 2027 08:00:00 GMT');
+  const again = await ask(handle, NOTE, { origin: PAGE, 'if-none-match': etag });
+  assert.equal(again.status, 304);
+  assert.equal(await again.text(), '');
+  assert.equal(again.headers.get('etag'), etag);
+  assert.equal(again.headers.get('access-control-allow-origin'), PAGE);
+});
+
 test('refuses to relay anything that is not JSON', async () => {
   const up = upstream({ [NOTE]: { body: '<html>', headers: { 'content-type': 'text/html' } } });
   assert.equal((await ask(createProxy({ fetch: up.fetch }), NOTE)).status, 415);

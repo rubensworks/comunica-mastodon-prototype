@@ -3,6 +3,7 @@ import { esc } from '../ui.js';
 import { createTimeline } from '../core/timeline.js';
 import { serverGate } from '../core/server-gate.js';
 import { accountMemory, keptInfo } from '../core/account-memory.js';
+import { createPoller } from '../core/refresh.js';
 import { handle, navLink } from './cards.js';
 import { outboxItem } from './outbox-item.js';
 
@@ -14,6 +15,8 @@ const PLACEHOLDERS = 4;
 const BOOST_WAIT = 1500;
 const MAX_PAGES = 50;
 const MAX_EMPTY_PAGES = 3;
+// How many more pages a check reads when every post on an account's first page is new.
+const GAP_PAGES = 3;
 const REFUSED = new Set([401, 403]);
 // Answers that say something lasting about an account, so a later visit need not ask again.
 const KEPT = new Set([401, 403, 404, 410]);
@@ -29,7 +32,7 @@ export function homeView(ctx, input) {
   el.innerHTML = `<section class="home-head pad">
       <p class="home-status">Reading the profile\u2026</p>
       <details class="home-failed none"><summary></summary><ul></ul></details>
-      <p class="home-note muted">Read in your browser from the public outbox of each account, newest first, without a server of your own. Posts for followers only are not included.</p>
+      <p class="home-note muted">Read in your browser from the public outbox of each account, newest first, without a server of your own. Posts for followers only are not included. While this tab is open, each account is checked for new posts every 2 to 60 minutes, more often the more it posts.</p>
     </section>
     <div class="new-posts" hidden><button type="button"></button></div>
     <ol class="timeline" aria-label="Posts">${'<li class="placeholder" aria-hidden="true"><div class="status-row"><span class="avatar skeleton"></span><div class="status-main"><i></i><i></i><i></i></div></div></li>'.repeat(PLACEHOLDERS)}</ol>
@@ -58,6 +61,7 @@ export function homeView(ctx, input) {
   let painted = false;
   let painting = null;
   const loads = new WeakMap();
+  const firsts = new Map();
   let storage = null;
   try {
     storage = globalThis.localStorage;
@@ -205,10 +209,8 @@ export function homeView(ctx, input) {
       else fail(actor, why(pg.status), KEPT.has(pg.status));
       return false;
     }
-    const items = pg.items.map(i => {
-      const note = i.create ? pg.notes.get(i.object) : undefined;
-      return { ...i, published: i.published ?? note?.published, note };
-    });
+    const items = itemsOf(pg);
+    if (seen.size === 1) firsts.set(actor, { url, times: items.map(i => i.published) });
     const empty = items.length ? 0 : (emptyPages.get(actor) ?? 0) + 1;
     emptyPages.set(actor, empty);
     const more = pg.next && !seen.has(pg.next) && seen.size < MAX_PAGES && empty < MAX_EMPTY_PAGES ? pg.next : null;
@@ -220,6 +222,46 @@ export function homeView(ctx, input) {
     }
     return true;
   }
+
+  function itemsOf(pg) {
+    return pg.items.map(i => {
+      const note = i.create ? pg.notes.get(i.object) : undefined;
+      return { ...i, published: i.published ?? note?.published, note };
+    });
+  }
+
+  // Reads an account's first page again, and puts its new posts behind the new posts button. A first page whose link
+  // holds a position is found again from the outbox. Resolves to the dates on that page, which set the next check.
+  async function checkAccount(actor) {
+    const first = firsts.get(actor);
+    const { outbox } = infos.get(actor);
+    if (CURSOR.test(first.url) && await ctx.client.reread(outbox, { signal })) {
+      first.url = (await ctx.client.outbox(outbox, { signal, priority: 'low' })).first ?? first.url;
+    }
+    if (!(await ctx.client.reread(first.url, { signal }))) return first.times;
+    let pg = await ctx.client.page(first.url, { signal, priority: 'low' });
+    let items = itemsOf(pg);
+    first.times = items.map(i => i.published);
+    let added = timeline.refresh(actor, items);
+    const any = added > 0;
+    try {
+      // More new posts than a page holds: read on to a known one, so that none is skipped.
+      for (let more = 0; items.length && added === items.length && pg.next && more < GAP_PAGES; more++) {
+        pg = await ctx.client.page(pg.next, { signal, priority: 'low' });
+        items = itemsOf(pg);
+        added = timeline.refresh(actor, items);
+      }
+    } finally {
+      if (any && !signal.aborted) render();
+    }
+    return first.times;
+  }
+
+  // Checks run only while the tab is visible.
+  const poller = createPoller({ check: checkAccount });
+  const onVisibility = () => (document.visibilityState === 'hidden' ? poller.pause() : poller.resume());
+  document.addEventListener('visibilitychange', onVisibility);
+  onVisibility();
 
   // A server that refuses unsigned requests for one actor refuses them for all; for outboxes, only after two refusals,
   // since a server may refuse one account's outbox and serve another's.
@@ -309,6 +351,8 @@ export function homeView(ctx, input) {
   signal.addEventListener('abort', () => {
     endObserver?.disconnect();
     resizes?.disconnect();
+    poller.stop();
+    document.removeEventListener('visibilitychange', onVisibility);
   }, { once: true });
   function recheckEnd() {
     endObserver?.unobserve(end);
@@ -352,6 +396,7 @@ export function homeView(ctx, input) {
     allRead = true;
     render();
     memory.flush();
+    for (const [actor, first] of firsts) poller.track(actor, first.times);
     await filling;
     loading = false;
   })().catch(err => {

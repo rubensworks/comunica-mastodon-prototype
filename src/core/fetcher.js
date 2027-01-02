@@ -162,19 +162,24 @@ export function createFetcher({
       };
     });
     if (key) {
+      store.delete(key);
       store.set(key, { at: Date.now(), job });
+      const drop = () => store.get(key)?.job === job && store.delete(key);
       job.result.then(record => {
-        if (!CACHEABLE.has(record.status)) store.delete(key);
+        if (!CACHEABLE.has(record.status)) drop();
         else if (store.size > cacheSize) store.delete(store.keys().next().value);
-      }, () => store.delete(key));
+      }, drop);
     }
     queue.push(job);
     pump();
     return job;
   }
 
+  const keyOf = (url, accept, direct) => `${direct ? 'direct ' : ''}${accept} ${url}`;
+
   // direct: never use the proxy, for requests that must go to the server itself.
-  function forTag(tag, { direct = false, priority = 'normal', signal: callSignal } = {}) {
+  // fresh: ask the server again, past this cache and revalidating the browser's, and keep the answer for later requests.
+  function forTag(tag, { direct = false, priority = 'normal', signal: callSignal, fresh = false } = {}) {
     return (input, init = {}) => {
       const url = typeof input === 'string' ? input : (input.url ?? String(input));
       const context = bundledContext(url);
@@ -185,13 +190,13 @@ export function createFetcher({
       const headers = new Headers(init.headers);
       if (userAgent) headers.set('user-agent', userAgent);
       if (headers.get('accept')?.includes('application/n-quads')) headers.set('accept', AP_ACCEPT);
-      const key = cache && !headers.has('authorization') ? `${direct ? 'direct ' : ''}${headers.get('accept')} ${url}` : null;
-      let hit = key && store.get(key);
+      const key = cache && !headers.has('authorization') ? keyOf(url, headers.get('accept'), direct) : null;
+      let hit = key && !fresh && store.get(key);
       if (hit && Date.now() - hit.at > cacheMs) {
         store.delete(key);
         hit = null;
       }
-      const job = hit?.job ?? createJob({ url, host, tag, init, headers, direct, low: priority === 'low', key });
+      const job = hit?.job ?? createJob({ url, host, tag, init: fresh ? { ...init, cache: 'no-cache' } : init, headers, direct, low: priority === 'low', key });
       job.waiters++;
       return new Promise((resolve, reject) => {
         let settled = false;
@@ -221,7 +226,10 @@ export function createFetcher({
     };
   }
 
-  return { forTag, log, pending: () => ({ active, queued: queue.length }) };
+  // The answer this cache holds for a document, however old, without asking the server.
+  const stored = (url, accept = AP_ACCEPT) => store.get(keyOf(url, accept, false))?.job.result.catch(() => null) ?? Promise.resolve(null);
+
+  return { forTag, stored, log, pending: () => ({ active, queued: queue.length }) };
 }
 
 const NO_BODY = new Set([101, 204, 205, 304]);

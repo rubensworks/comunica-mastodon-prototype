@@ -11,18 +11,35 @@ export function createTimeline() {
     return h;
   }
 
+  // Returns how many of the page's items the source did not have yet.
+  function put(source, page) {
+    const s = sources.get(source) ?? { oldest: Infinity, ids: new Set(), more: false };
+    let added = 0;
+    for (const item of page) {
+      const t = time(item);
+      s.oldest = Math.min(s.oldest, t);
+      const id = item.id ?? item.object;
+      if (!s.ids.has(id)) {
+        s.ids.add(id);
+        added++;
+      }
+      const had = items.get(item.object);
+      if (!had || had.time < t) items.set(item.object, { ...item, source, time: t });
+    }
+    sources.set(source, s);
+    return { s, added };
+  }
+
   return {
     // One page of a source; an object that several sources share, such as a boosted post, is kept at its newest.
     add(source, page, more) {
-      const s = sources.get(source) ?? { oldest: Infinity };
-      for (const item of page) {
-        const t = time(item);
-        s.oldest = Math.min(s.oldest, t);
-        const had = items.get(item.object);
-        if (!had || had.time < t) items.set(item.object, { ...item, source, time: t });
-      }
+      const { s, added } = put(source, page);
       s.more = more;
-      sources.set(source, s);
+      return added;
+    },
+    // The first page of a source read again: new items go on top, and the pages still to read stay as they were.
+    refresh(source, page) {
+      return put(source, page).added;
     },
     // Final items, plus those `keep` holds on to although an unread page could now precede them.
     visible(keep = () => false) {
