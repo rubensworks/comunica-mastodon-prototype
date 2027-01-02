@@ -431,7 +431,8 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     await still.waitForSelector('.thread .status');
     assert.ok(await still.isDisabled('.reach-run'), 'the reachability check waits for the thread');
     const rootTop = () => still.$eval('.thread .status', e => e.getBoundingClientRect().top);
-    await still.waitForTimeout(400);
+    // The root slides in; its place counts once it has.
+    await still.waitForFunction(() => !document.querySelector('.thread > li').getAnimations().some(a => a.animationName === 'status-in' && a.playState !== 'finished'));
     const firstTop = await rootTop();
     await still.waitForSelector('.reach-run:enabled', { timeout: 60000 });
     // Within a pixel: the root may still end its entry animation when first measured.
