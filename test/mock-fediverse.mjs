@@ -114,8 +114,9 @@ export async function startMockFediverse() {
   Object.assign(docs, discovery.docs);
   docs[`${B}/users/bob`].discoverable = false;
   const status = (id, uri, parentId, text, acct) => ({ id, uri, in_reply_to_id: parentId, content: `<p>${text}</p>`, created_at: at(uri), account: { acct } });
-  // `delays` holds back the answer for a URL by some milliseconds, to test what arrives late.
-  const state = { codes: new Map(), tokens: new Set(), apps: 0, delays: new Map(), notModified: [] };
+  // `delays` holds back the answer for a URL by some milliseconds, to test what arrives late; `limited` URLs are
+  // answered 429, like a server that rate-limits.
+  const state = { codes: new Map(), tokens: new Set(), apps: 0, delays: new Map(), limited: new Set(), notModified: [] };
 
   const handle = which => async (req, res) => {
     const origin = { A, B, C }[which];
@@ -128,6 +129,7 @@ export async function startMockFediverse() {
     }
     if (req.method === 'OPTIONS') return end(res, 204);
     if (state.delays.has(full)) await new Promise(r => setTimeout(r, state.delays.get(full)));
+    if (state.limited.has(full)) return json(res, 429, { error: 'Throttled' });
     const handleOnA = which === 'A' && pathname === '/.well-known/webfinger' && searchParams.get('resource')?.match(new RegExp(`^acct:(ruben|eve)@${hostOf(A).replace(/\./g, '\\.')}$`))?.[1];
     if (handleOnA) return json(res, 200, { subject: `acct:${handleOnA}@${hostOf(A)}`, links: [{ rel: 'self', type: 'application/activity+json', href: `${S}/ap/${handleOnA}` }] }, 'application/jrd+json');
     const onB = which === 'B' && pathname === '/.well-known/webfinger' && searchParams.get('resource')?.match(new RegExp(`^acct:([a-z]+)@${hostOf(B).replace(/\./g, '\\.')}$`))?.[1];

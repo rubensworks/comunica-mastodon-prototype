@@ -8,8 +8,9 @@ import { serverGate } from '../core/server-gate.js';
 export const KEPT = new Set([401, 403, 404, 410]);
 // A first page whose link holds a position would go stale, so only its outbox is remembered.
 export const CURSOR = /[?&](?:max_id|min_id|since_id|until|cursor|before|after)=/;
+const LIMITED = 'asked for fewer requests (HTTP 429)';
 export const why = status => (status === 401 || status === 403 ? 'only answers signed requests'
-  : status === 404 || status === 410 ? 'is gone' : status === 429 ? 'asked for fewer requests (HTTP 429)'
+  : status === 404 || status === 410 ? 'is gone' : status === 429 ? LIMITED
     : status ? `answered HTTP ${status}` : 'did not answer');
 const MAX_PAGES = 50;
 const MAX_EMPTY_PAGES = 3;
@@ -24,13 +25,21 @@ export function createFollows(client, { signal, memory = client.memory } = {}) {
   const outboxes = new Map();
   const lists = new Map();
   let me = null;
+  // A server that answered 429 is not asked again by this view: it would only refuse again, and later.
+  const limited = new Set();
+  const heard = (url, status) => {
+    if (status === 429 && url) limited.add(hostOf(url));
+    return status;
+  };
+  const isLimited = url => Boolean(url) && limited.has(hostOf(url));
 
   const info = actor => {
     if (!infos.has(actor)) infos.set(actor, client.author(actor, { tag: 'followed', priority: 'low' }));
     return infos.get(actor);
   };
 
-  // The profile, and whom it follows: each account is handed to `onAccount` as soon as its page of the list arrives.
+  // The profile, and whom it follows: each account is handed to `onAccount`, with the size of the list, as soon as its
+  // page of the list arrives. A list that its server stopped in part gives the accounts read, and the status.
   // With `entries` instead, the accounts of a list kept in the browser, [{ actor?, handle? }]: a handle without an
   // actor is looked up with WebFinger, and `resolve` hears what it found. There is no profile then.
   async function start(input, { onAccount = () => {}, entries = null, resolve = () => {} } = {}) {
@@ -51,14 +60,17 @@ export function createFollows(client, { signal, memory = client.memory } = {}) {
     me = { actor: p.actor, name: p.name, username: p.username, icon: p.icon, handle: p.handle, outbox: p.outbox, following: p.following };
     infos.set(me.actor, Promise.resolve(me));
     const followed = [];
-    const add = batch => {
+    const seen = new Set();
+    const add = (batch, total) => {
       for (const actor of batch) {
-        if (actor === me.actor || followed.includes(actor)) continue;
+        if (actor === me.actor || seen.has(actor)) continue;
+        seen.add(actor);
         followed.push(actor);
-        onAccount(actor);
+        onAccount(actor, total);
       }
     };
     const list = p.following ? await client.members(p.following, { signal, onPage: add }) : { status: null, members: [], total: null };
+    heard(p.following, list.status);
     return { me, followed, list: { listed: Boolean(p.following), status: list.status, total: list.total } };
   }
 
@@ -67,16 +79,18 @@ export function createFollows(client, { signal, memory = client.memory } = {}) {
     const known = memory?.get(actor);
     if (known?.why) return { info: known.info, why: known.why };
     if (known?.first && actor !== me?.actor) return { info: known.info, first: known.first, remembered: true };
+    if (isLimited(actor) && !known?.info) return { why: LIMITED };
     const details = known?.info?.outbox && actor !== me?.actor ? known.info : await info(actor);
-    if (!details) return { why: why(client.statusOf(actor)), keep: KEPT.has(client.statusOf(actor)) };
+    if (!details) return { why: why(heard(actor, client.statusOf(actor))), keep: KEPT.has(client.statusOf(actor)) };
     if (!details.outbox) return { info: details, why: 'lists no posts', keep: true };
+    if (isLimited(details.outbox)) return { info: details, why: LIMITED };
     const ob = await outboxGate(hostOf(details.outbox), () => client.outbox(details.outbox, { signal, priority: 'low' }));
-    if (ob.status !== 200) return { info: details, why: why(ob.status), keep: KEPT.has(ob.status) };
+    if (heard(details.outbox, ob.status) !== 200) return { info: details, why: why(ob.status), keep: KEPT.has(ob.status) };
     return { info: details, first: ob.first };
   }
 
   const outboxOf = actor => outboxes.get(actor)
-    ?? outboxes.set(actor, { next: undefined, pages: 0, empty: 0, oldest: Infinity, seen: new Set(), info: null, why: null }).get(actor);
+    ?? outboxes.set(actor, { next: undefined, pages: 0, empty: 0, oldest: Infinity, seen: new Set(), info: null, why: null, cut: null }).get(actor);
 
   function fail(actor, s, { info: details, why: reason, keep }) {
     s.info ??= details ?? null;
@@ -97,15 +111,21 @@ export function createFollows(client, { signal, memory = client.memory } = {}) {
     }
     if (!s.next) return null;
     const url = s.next;
+    if (isLimited(url)) {
+      if (!s.pages) return fail(actor, s, { why: LIMITED });
+      s.cut = LIMITED;
+      return (s.next = null);
+    }
     s.seen.add(url);
     const [pg, tags] = await Promise.all([client.page(url, { signal, priority }), client.hashtags(url, { signal, priority }).catch(() => new Map())]);
-    if (pg.status !== 200) {
+    if (heard(url, pg.status) !== 200) {
       if (s.pages) {
+        s.cut = why(pg.status);
         s.next = null;
         return null;
       }
       // A remembered first page that fails is not a failure of the account yet.
-      if (s.remembered) {
+      if (s.remembered && pg.status !== 429) {
         memory?.forget(actor);
         s.next = undefined;
         s.remembered = false;
@@ -149,17 +169,21 @@ export function createFollows(client, { signal, memory = client.memory } = {}) {
     const s = listOf(actor);
     if (s.next === undefined) {
       const known = memory?.get(actor)?.info;
-      const details = known?.following ? known : await info(actor);
+      const details = known?.following ? known : isLimited(actor) ? null : await info(actor);
       s.info = details;
       s.next = details?.following ?? null;
-      if (!details) s.why = why(client.statusOf(actor));
+      if (!details) s.why = isLimited(actor) ? LIMITED : why(heard(actor, client.statusOf(actor)));
       else if (!details.following) s.why = 'lists no follows';
     }
     if (!s.next || s.seen.has(s.next)) return (s.next = null);
     const url = s.next;
+    if (isLimited(url)) {
+      s[s.members.length ? 'cut' : 'why'] = LIMITED;
+      return (s.next = null);
+    }
     s.seen.add(url);
     const r = await listGate(hostOf(url), () => client.members(url, { signal, pages: 1 }));
-    if (r.status !== 200) {
+    if (heard(url, r.status) !== 200) {
       s[s.members.length ? 'cut' : 'why'] = why(r.status);
       return (s.next = null);
     }
@@ -207,7 +231,7 @@ export function createFollows(client, { signal, memory = client.memory } = {}) {
     // What is known about an account's outbox: how far back it has been read, and whether more pages follow.
     outbox: actor => {
       const s = outboxOf(actor);
-      return { info: s.info, why: s.why, oldest: s.oldest, more: s.next !== null, pages: s.pages };
+      return { info: s.info, why: s.why, cut: s.cut, oldest: s.oldest, more: s.next !== null, pages: s.pages };
     },
   };
 }

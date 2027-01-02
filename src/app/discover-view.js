@@ -4,7 +4,7 @@
 import { esc } from '../ui.js';
 import { createTagIndex, rankFollows, tagKey } from '../core/discover.js';
 import { avatar, handle, navLink, relTime } from './cards.js';
-import { createFollows } from './follows.js';
+import { createFollows, why } from './follows.js';
 import { LOCAL } from './home-view.js';
 import { outboxItem } from './outbox-item.js';
 
@@ -23,6 +23,12 @@ function problems(entries, infoOf, summary = n => `${plural(n, 'account')} could
   return `<details class="discover-problems"><summary>${summary(entries.length)}</summary><ul>${items}</ul></details>`;
 }
 
+// The accounts whose outboxes a server stopped before the date searched back to.
+function cutShort(follows, accounts, infoOf) {
+  const cut = accounts.filter(a => follows.outbox(a).cut).map(a => [a, `${follows.outbox(a).cut}, after ${plural(follows.outbox(a).pages, 'page')}`]);
+  return problems(cut, infoOf, n => `${plural(n, 'account was', 'accounts were')} read only in part`);
+}
+
 // Whose follows a view reads: a profile's, or, without one, the accounts followed in this browser.
 function circle(me, followed) {
   const name = me && (me.name || handle(me.actor, me));
@@ -37,10 +43,34 @@ function circle(me, followed) {
   };
 }
 
-// Starts reading whose follows `input` names.
-const startFor = (ctx, follows, input) => (input === LOCAL
-  ? follows.start(input, { entries: ctx.follows?.entries() ?? [], resolve: (h, actor) => ctx.follows?.resolve(h, actor) })
-  : follows.start(input));
+// Mastodon answers 300 paged requests per 15 minutes from one address; a proxy is one address for all who use it.
+const PAGED_LIMIT = 300;
+
+// Starts reading whose follows `input` names, saying in `status` how far the following list is.
+function startFor(ctx, follows, input, status) {
+  if (input === LOCAL) return follows.start(input, { entries: ctx.follows?.entries() ?? [], resolve: (h, actor) => ctx.follows?.resolve(h, actor) });
+  let n = 0;
+  return follows.start(input, {
+    onAccount: (actor, total) => {
+      n++;
+      status.textContent = `Reading whom they follow: ${total ? `${n.toLocaleString()} of ${plural(total, 'account')}` : plural(n, 'account')}…`;
+    },
+  });
+}
+
+// Why a profile's following list could not be read to its end.
+const listProblem = (me, list) => `${new URL(me.following ?? me.actor).host} ${list.status === 429 ? 'asked for fewer requests (HTTP 429). Servers limit the requests from one address, and a shared proxy is one address for everyone using it, so try again in a few minutes' : why(list.status)}`;
+
+// The server that holds the most of `accounts`, when reading one page of each may run into its rate limit, counting
+// the pages of the following list already read from `listHost`.
+function crowded(accounts, { listHost = null, listPages = 0 } = {}) {
+  const hosts = new Map();
+  for (const a of accounts) hosts.set(new URL(a).host, (hosts.get(new URL(a).host) ?? 0) + 1);
+  const [host, n] = [...hosts].sort((a, b) => b[1] - a[1])[0] ?? [];
+  return n && n + (host === listHost ? listPages : 0) > PAGED_LIMIT / 2
+    ? ` ${plural(n, 'of the accounts is', 'of the accounts are')} on ${host}. Mastodon answers ${PAGED_LIMIT} requests for pages per 15 minutes from one address, so some of them may be refused for a while.`
+    : '';
+}
 
 // The tags of the public posts on a page that its account wrote.
 function addPosts(index, actor, pg) {
@@ -107,10 +137,12 @@ export function discoverView(ctx, input) {
   // Accounts read in the last day cost one request, or none when they could not be read.
   function estimates() {
     const known = who.accounts.map(a => memory.get(a));
+    const list = me?.following ? { listHost: new URL(me.following).host, listPages: Math.ceil(followed.length / 12) } : {};
+    const fresh = who.accounts.filter(a => !memory.get(a)?.first && !memory.get(a)?.why);
     const tags = known.reduce((n, k) => n + (k?.why ? 0 : k?.first ? 1 : 3), 0);
     const lists = followed.reduce((n, a) => n + (memory.get(a)?.info?.following ? 2 : 3), 0);
-    part('tags').querySelector('.part-how').textContent = `From the public posts of the last ${TAG_DAYS} days by ${who.text}, each outbox read from its own server: about ${tags.toLocaleString()} requests, plus one for every 20 posts or so. Boosts, unlisted posts and posts for followers are left out, as on Mastodon\u2019s hashtag timelines.`;
-    part('accounts').querySelector('.part-how').textContent = `From the most recent follows of each of the ${plural(followed.length, 'account')} (12 on Mastodon), read from their own servers: about ${lists.toLocaleString()} requests. Ranked by how many of them follow an account. Accounts that opted out of discovery are left out, as in Mastodon\u2019s suggestions.`;
+    part('tags').querySelector('.part-how').textContent = `From the public posts of the last ${TAG_DAYS} days by ${who.text}, each outbox read from its own server: about ${tags.toLocaleString()} requests, plus one for every 20 posts or so. Boosts, unlisted posts and posts for followers are left out, as on Mastodon\u2019s hashtag timelines.${crowded(fresh, list)}`;
+    part('accounts').querySelector('.part-how').textContent = `From the most recent follows of each of the ${plural(followed.length, 'account')} (12 on Mastodon), read from their own servers: about ${lists.toLocaleString()} requests. Ranked by how many of them follow an account. Accounts that opted out of discovery are left out, as in Mastodon\u2019s suggestions.${crowded(followed, list)}`;
   }
 
   // Hashtags.
@@ -133,7 +165,7 @@ export function discoverView(ctx, input) {
       p.querySelector('.run').hidden = true;
       const top = index.top({ since, limit: TOP_TAGS });
       const failed = accounts.map(a => [a, follows.outbox(a).why]).filter(([, w]) => w);
-      status.innerHTML = `${top.length ? '' : 'No hashtags. '}From the posts of ${plural(accounts.length - failed.length, 'account')} back to ${esc(day(since))}${inRequests(requests)}.${problems(failed, infoOf)}`;
+      status.innerHTML = `${top.length ? '' : 'No hashtags. '}From the posts of ${plural(accounts.length - failed.length, 'account')} back to ${esc(day(since))}${inRequests(requests)}.${cutShort(follows, accounts, infoOf)}${problems(failed, infoOf)}`;
       p.querySelector('.tag-list').innerHTML = top.map(t => `<li>${navLink('tag', t.name, `#${esc(t.name)}`, 'tag-name', { in: input })}
         <span class="muted">${plural(t.accounts, 'account')} \u00b7 ${plural(t.posts, 'post')} \u00b7 latest ${esc(relTime(new Date(t.latest).toISOString()))}</span></li>`).join('');
     });
@@ -255,20 +287,21 @@ export function discoverView(ctx, input) {
   }
 
   (async () => {
-    const started = await startFor(ctx, follows, input);
+    const started = await startFor(ctx, follows, input, $q('.discover-status'));
     ({ me, followed } = started);
     who = circle(me, followed);
     ctx.setTitle(`Discover through ${who.name}`);
     const { list } = started;
+    const partial = me && list.listed && list.status !== 200;
     if (!followed.length) {
       $q('.discover-status').innerHTML = !me ? (list.lost.length ? `None of the ${plural(list.lost.length, 'account')} you follow in this browser could be found.` : `You follow nobody in this browser yet. Add accounts on ${navLink('home', LOCAL, 'your timeline')}.`)
         : `${navLink('profile', me.actor, esc(who.name))} ${!list.listed ? 'does not list whom they follow'
-          : list.status !== 200 ? 'has a following list that its server does not share'
-            : list.total ? `hides the ${plural(list.total, 'account')} they follow` : 'follows nobody yet'}, so there is nothing to discover through them.`;
+          : list.status !== 200 ? `has a following list that could not be read: ${esc(listProblem(me, list))}. So there is nothing to discover through them yet`
+            : list.total ? `hides the ${plural(list.total, 'account')} they follow` : 'follows nobody yet'}${partial ? '.' : ', so there is nothing to discover through them.'}`;
       el.querySelectorAll('.discover-part').forEach(s => { s.hidden = true; });
       return;
     }
-    $q('.discover-status').innerHTML = `Through ${me ? `the ${plural(followed.length, 'account')} that ${navLink('profile', me.actor, esc(who.name))} follows` : `the ${plural(followed.length, 'account')} you follow in this browser`}.`;
+    $q('.discover-status').innerHTML = `Through ${me ? `the ${plural(followed.length, 'account')} that ${navLink('profile', me.actor, esc(who.name))} follows` : `the ${plural(followed.length, 'account')} you follow in this browser`}.${partial ? ` The list ${list.total ? `holds ${list.total.toLocaleString()}, but ` : ''}stopped there: ${esc(listProblem(me, list))}.` : ''}`;
     estimates();
     el.querySelectorAll('.run').forEach(b => { b.disabled = false; });
   })().catch(fail).finally(() => { busy = runs.size > 0; });
@@ -337,7 +370,7 @@ export function tagView(ctx, tag, { in: input } = {}) {
     const requests = ctx.client.fetcher.log.slice(t0).filter(e => !e.cached).length;
     const authors = new Set(ready.map(p => p.author)).size;
     $q('.tag-status').innerHTML = final
-      ? `${ready.length ? `${plural(ready.length, 'post')} by ${plural(authors, 'account')}` : 'No posts'} with #${esc(tag)} in the public posts of ${who.html}, ${reach} (${requests ? plural(requests, 'request') : 'from documents read earlier'}).${problems(failed, a => follows.outbox(a).info)}`
+      ? `${ready.length ? `${plural(ready.length, 'post')} by ${plural(authors, 'account')}` : 'No posts'} with #${esc(tag)} in the public posts of ${who.html}, ${reach} (${requests ? plural(requests, 'request') : 'from documents read earlier'}).${cutShort(follows, accounts, a => follows.outbox(a).info)}${problems(failed, a => follows.outbox(a).info)}`
       : `Searching the posts of ${who.html}, ${h === Infinity ? 'starting with the newest' : reach}: ${plural(ready.length, 'post')} so far\u2026`;
     $q('.more').hidden = !final || h === -Infinity;
   }
@@ -409,10 +442,14 @@ export function tagView(ctx, tag, { in: input } = {}) {
     const foundUrls = new Set(found.map(p => p.url));
     const both = found.filter(p => onServer.has(p.url)).length;
     const missed = theirs.filter(s => !foundUrls.has(s.uri));
-    const unreadable = missed.filter(s => follows.outbox(s.account.uri).why).length;
+    const unread = missed.filter(s => follows.outbox(s.account.uri).why);
+    const unreadable = unread.length;
+    const reason = unread.every(s => follows.outbox(s.account.uri).why === why(401))
+      ? [`accounts whose servers only answer signed requests`, 'an account whose server only answers signed requests']
+      : ['accounts that could not be read', 'an account that could not be read'];
     const signed = !unreadable ? ''
-      : unreadable < missed.length ? `, ${unreadable} of them by accounts whose servers only answer signed requests`
-        : missed.length === 1 ? ', by an account whose server only answers signed requests' : ', all by accounts whose servers only answer signed requests';
+      : unreadable < missed.length ? `, ${unreadable} of them by ${reason[0]}`
+        : missed.length === 1 ? `, by ${reason[1]}` : `, all by ${reason[0]}`;
     out.innerHTML = `${esc(host)}\u2019s #${esc(tag)} timeline has ${plural(within.length, 'post')} ${span}, ${theirs.length} of them by these accounts. This search found ${found.length}: ${both} on both, and ${found.length - both} that ${esc(host)} does not list.${missed.length ? ` It missed ${missed.length} that ${esc(host)} lists${signed}.` : ''} The rest of ${esc(host)}\u2019s timeline comes from accounts that ${navLink('profile', me.actor, esc(who.name))} does not follow.`;
   };
 
@@ -423,12 +460,14 @@ export function tagView(ctx, tag, { in: input } = {}) {
   }
 
   (async () => {
-    const started = await startFor(ctx, follows, input);
+    const started = await startFor(ctx, follows, input, $q('.tag-status'));
     me = started.me;
     who = circle(me, started.followed);
+    const problem = me && started.list.listed && started.list.status !== 200
+      ? `Whom they follow was read ${started.followed.length ? 'in part' : 'not at all'}: ${listProblem(me, started.list)}. ` : '';
     ({ accounts } = who);
     ctx.setTitle(`#${tag} \u00b7 ${who.name}`);
-    $q('.tag-note').textContent = `Public posts with #${tag} by ${who.text}, newest first, each read from its own server. Boosts, unlisted posts and posts for followers are left out, as on Mastodon\u2019s hashtag timelines.`;
+    $q('.tag-note').textContent = `${problem}Public posts with #${tag} by ${who.text}, newest first, each read from its own server. Boosts, unlisted posts and posts for followers are left out, as on Mastodon\u2019s hashtag timelines.`;
     if (me) compareButton.textContent = `Compare with ${new URL(me.actor).host}\u2019s #${tag} timeline`;
     if (!accounts.length) {
       $q('.tag-status').innerHTML = `You follow nobody in this browser yet. Add accounts on ${navLink('home', LOCAL, 'your timeline')}.`;

@@ -145,3 +145,59 @@ test('says why a list read in part stopped', async () => {
   const s = follows.list(a);
   assert.deepEqual([s.members.length, s.more, s.why, s.cut, s.left], [2, false, null, 'asked for fewer requests (HTTP 429)', 0]);
 });
+
+test('stops asking a server that answered 429, and keeps what it read before', async () => {
+  const x = 'https://x.test/users';
+  const asked = [];
+  const pages = {
+    [`${x}/a/outbox?page=1`]: { status: 200, items: [{ create: true, object: `${x}/a/1`, published: '2027-01-01T00:00:00Z' }], notes: new Map(), next: `${x}/a/outbox?page=2` },
+    [`${x}/a/outbox?page=2`]: { status: 429 },
+  };
+  const client = {
+    async profile() { return { actor: `${x}/me`, following: `${x}/me/following` }; },
+    async members(url, { onPage = () => {} } = {}) {
+      asked.push(url);
+      if (url === `${x}/me/following`) {
+        onPage([`${x}/a`, `${x}/b`], 40);
+        return { status: 429, members: [`${x}/a`, `${x}/b`], total: 40 };
+      }
+      return { status: 200, members: [], total: 0 };
+    },
+    async author(actor) { return { actor, outbox: `${actor}/outbox`, following: `${actor}/following` }; },
+    async outbox(url) { asked.push(url); return { status: 200, first: `${url}?page=1` }; },
+    async page(url) { asked.push(url); return pages[url]; },
+    async hashtags() { return new Map(); },
+    statusOf: () => 429,
+  };
+  const follows = createFollows(client, { memory: null });
+  const heard = [];
+  const started = await follows.start(`${x}/me`, { onAccount: (actor, total) => heard.push([actor.split('/').pop(), total]) });
+  assert.deepEqual(heard, [['a', 40], ['b', 40]], 'each account, with the size of the list');
+  assert.deepEqual([started.followed.length, started.list.status, started.list.total], [2, 429, 40], 'a list stopped in part keeps the accounts read');
+  asked.length = 0;
+  await follows.sweep(started.followed, at('2026-12-01T00:00:00Z'));
+  assert.equal(follows.outbox(`${x}/b`).why, 'asked for fewer requests (HTTP 429)');
+  assert.deepEqual(asked, [], 'the server is not asked again');
+  await follows.deepen(started.followed);
+  assert.equal(follows.list(`${x}/a`).why, 'asked for fewer requests (HTTP 429)');
+  assert.deepEqual(asked, []);
+});
+
+test('says which outboxes a server stopped before the date searched back to', async () => {
+  const x = 'https://x.test/users';
+  const pages = {
+    [`${x}/a/outbox?page=1`]: { status: 200, items: [{ create: true, object: `${x}/a/1`, published: '2027-01-01T00:00:00Z' }], notes: new Map(), next: `${x}/a/outbox?page=2` },
+    [`${x}/a/outbox?page=2`]: { status: 429 },
+  };
+  const client = {
+    async author(actor) { return { actor, outbox: `${actor}/outbox` }; },
+    async outbox(url) { return { status: 200, first: `${url}?page=1` }; },
+    async page(url) { return pages[url]; },
+    async hashtags() { return new Map(); },
+    statusOf: () => 429,
+  };
+  const follows = createFollows(client, { memory: null });
+  await follows.sweep([`${x}/a`], at('2026-12-01T00:00:00Z'));
+  const s = follows.outbox(`${x}/a`);
+  assert.deepEqual([s.pages, s.more, s.why, s.cut], [1, false, null, 'asked for fewer requests (HTTP 429)']);
+});

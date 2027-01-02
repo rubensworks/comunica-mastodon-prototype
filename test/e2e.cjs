@@ -500,7 +500,18 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     await disc.goto(`${APP}?discover=${encodeURIComponent(`${mock.S}/ap/eve`)}`);
     await disc.waitForFunction(() => /nothing to discover/.test(document.querySelector('.discover-status')?.textContent ?? ''), null, { timeout: 30000 });
     assert.equal(await text(disc, '.discover-status'), 'Eve follows nobody yet, so there is nothing to discover through them.');
+    // A server that rate-limits stops the list where it was, and is not asked again.
     await disc.close();
+    mock.state.limited.add(`${mock.B}/users/sam/following?page=2`);
+    const limited = await newPage();
+    await limited.goto(`${APP}?discover=${encodeURIComponent(`${mock.B}/users/sam`)}`);
+    await limited.waitForSelector('[data-part="accounts"] .run:enabled', { timeout: 30000 });
+    assert.equal(await text(limited, '.discover-status'), `Through the 2 accounts that Sam follows. The list holds 3, but stopped there: ${new URL(mock.B).host} asked for fewer requests (HTTP 429). Servers limit the requests from one address, and a shared proxy is one address for everyone using it, so try again in a few minutes.`);
+    await limited.click('[data-part="accounts"] .run');
+    await limited.waitForFunction(() => /could not be read/.test(document.querySelector('[data-part="accounts"] .part-status')?.textContent ?? ''), null, { timeout: 30000 });
+    assert.deepEqual(await limited.$$eval('[data-part="accounts"] .discover-problems li', els => els.map(e => e.textContent.replace(/^\S+ /, ''))), ['asked for fewer requests (HTTP 429)', 'asked for fewer requests (HTTP 429)'], 'dan and bob, on the same server, are not asked');
+    mock.state.limited.clear();
+    await limited.close();
 
     // Alice's own post opens its thread, read from her server's thread list by default.
     await page.locator('.timeline .status:not(:has(.boosted)) .content').click();
