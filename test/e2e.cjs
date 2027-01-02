@@ -192,6 +192,15 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     assert.ok(await home.isHidden('.home-view .more'), 'every outbox was read to its end');
     assert.equal(await text(home, '.home-failed summary'), '1 could not be read');
     assert.match(await text(home, '.home-failed li'), /^@carol@127\.0\.0\.1:\d+ only answers signed requests$/);
+    // A post that several followed accounts boosted shows once, with all of them, and its boost count lists them.
+    const shared = home.locator('.home-view .timeline .status', { has: home.locator('.boosted') });
+    await home.waitForFunction(() => document.querySelector('.home-view .boosted')?.textContent === 'Alice and Bob boosted', null, { timeout: 5000 });
+    await shared.locator('footer [data-who="shares"]').click();
+    await home.waitForFunction(() => document.querySelectorAll('.home-view .who-list .who-name').length === 2, null, { timeout: 15000 });
+    assert.match(await shared.locator('.who-list').textContent(), /publishes no list of boosts for this post\.The outboxes read here show boosts by:/);
+    assert.deepEqual(await shared.locator('.who-list .who-name').allTextContents(), ['Alice', 'Bob']);
+    await shot(home, 'e2e-boosters');
+    await shared.locator('footer [data-who="shares"]').click();
     const proxied = sent.filter(u => u.startsWith(`${APP}proxy?url=`)).map(u => decodeURIComponent(u.slice(`${APP}proxy?url=`.length)));
     assert.ok(sent.some(u => u.startsWith(`${mock.S}/`)), 'the static site is read');
     assert.deepEqual(proxied.filter(u => u.startsWith(mock.S)), [], 'the static site allows cross-origin reads, so the proxy is not used for it');

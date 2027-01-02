@@ -3,6 +3,8 @@
 export function createTimeline() {
   const sources = new Map();
   const items = new Map();
+  // For each boosted object, the sources that boosted it, with the date of their newest boost.
+  const boosts = new Map();
   const time = item => Date.parse(item.published) || 0;
 
   function horizon() {
@@ -26,6 +28,10 @@ export function createTimeline() {
       const entry = { ...item, source, time: t };
       if (!(s.objects.get(item.object)?.time >= t)) s.objects.set(item.object, entry);
       if (!(items.get(item.object)?.time >= t)) items.set(item.object, entry);
+      if (item.boost) {
+        const by = boosts.get(item.object) ?? boosts.set(item.object, new Map()).get(item.object);
+        if (!(by.get(source) >= t)) by.set(source, t);
+      }
     }
     sources.set(source, s);
     return { s, added };
@@ -48,6 +54,7 @@ export function createTimeline() {
       if (!s) return;
       sources.delete(source);
       for (const object of s.objects.keys()) {
+        boosts.get(object)?.delete(source);
         if (items.get(object)?.source !== source) continue;
         let best = null;
         for (const other of sources.values()) {
@@ -63,6 +70,10 @@ export function createTimeline() {
       const h = horizon();
       return [...items.values()].filter(i => i.time >= h || keep(i))
         .sort((a, b) => b.time - a.time || (a.object < b.object ? -1 : 1));
+    },
+    // The sources that boosted an object, newest boost first.
+    boosters(object) {
+      return [...boosts.get(object) ?? []].sort((a, b) => b[1] - a[1]).map(([source]) => source);
     },
     // The source whose next page moves the horizon, if any.
     limiting() {

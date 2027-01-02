@@ -7,7 +7,7 @@ import { keptInfo } from '../core/account-memory.js';
 import { createPoller } from '../core/refresh.js';
 import { exportFollows, parseFollows } from '../core/follow-list.js';
 import { handle, navLink } from './cards.js';
-import { outboxItem } from './outbox-item.js';
+import { outboxItem, setBoosted } from './outbox-item.js';
 
 // The input that opens the timeline of the accounts followed in this browser.
 export const LOCAL = 'local';
@@ -172,11 +172,14 @@ export function homeView(ctx, input) {
       li = document.createElement('li');
       cards.set(key, li);
       keys.set(li, key);
-      loads.set(li, outboxItem(ctx, li, item, item.note, infos.get(item.source), signal, { eager }));
+      loads.set(li, outboxItem(ctx, li, item, item.note, infos.get(item.source), signal, { eager, boosters: () => boostersOf(item) }));
       resizes?.observe(li);
     }
     return li;
   }
+
+  // A post that several followed accounts boosted shows once, with all of them.
+  const boostersOf = item => timeline.boosters(item.object).map(source => infos.get(source)).filter(Boolean);
 
   // The newest final posts in timeline order, without moving anything on or above the screen: a late post that would
   // land there waits behind the new posts button, and a post there stays although a late outbox now precedes it.
@@ -198,7 +201,7 @@ export function homeView(ctx, input) {
     const fixed = new Set(release ? [] : [...list.children].filter(li => li.getBoundingClientRect().top < innerHeight));
     const kept = new Set([...fixed].map(li => keys.get(li)));
     const visible = timeline.visible(item => kept.has(keyOf(item)));
-    const listed = new Set(visible.map(keyOf));
+    const listed = new Map(visible.map(item => [keyOf(item), item]));
     let keptLeft = visible.filter(item => kept.has(keyOf(item))).length;
     let held = 0;
     let at = list.firstElementChild;
@@ -233,6 +236,10 @@ export function homeView(ctx, input) {
       const gone = at;
       at = at.nextElementSibling;
       if (!fixed.has(gone)) gone.remove();
+    }
+    for (const li of list.children) {
+      const item = listed.get(keys.get(li));
+      if (item) setBoosted(li, boostersOf(item));
     }
     const pill = $q('.new-posts');
     pill.hidden = !held;

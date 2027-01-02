@@ -58,6 +58,11 @@ export async function startMockFediverse() {
     [ctx]: { '@context': AS, id: ctx, type: 'Collection', attributedTo: `${A}/users/alice`, first: { type: 'CollectionPage', partOf: ctx, items: [root, bob, carol] } },
     ...actor(A, 'alice', 'Alice', [{ type: 'PropertyValue', name: 'Website', value: '<a href="https://example.org">example.org</a>' }]),
     ...actor(B, 'bob', 'Bob'),
+    // Bob boosted Dan's reply too, before Alice did.
+    [`${B}/users/bob/outbox`]: {
+      '@context': AS, id: `${B}/users/bob/outbox`, type: 'OrderedCollection', totalItems: 1,
+      orderedItems: [{ id: `${B}/users/bob/statuses/6/activity`, type: 'Announce', actor: `${B}/users/bob`, published: '2026-12-01T10:30:00Z', object: dan }],
+    },
     ...actor(B, 'dan', 'Dan'),
     ...actor(B, 'gina', 'Gina'),
     [`${gina}/outbox`]: { '@context': AS, id: `${gina}/outbox`, type: 'OrderedCollection', totalItems: 11, first: `${gina}/outbox?page=true` },

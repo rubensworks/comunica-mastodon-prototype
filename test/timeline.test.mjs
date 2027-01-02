@@ -59,6 +59,18 @@ test('keeps an object that several sources share at its newest', () => {
   assert.equal(t.size, 1);
 });
 
+test('knows which sources boosted an object, newest boost first', () => {
+  const t = createTimeline();
+  t.add('a', [item('post', 1, { create: true })], false);
+  t.add('b', [item('post', 5, { boost: true }), item('post', 2, { boost: true })], false);
+  t.add('c', [item('post', 3, { boost: true })], false);
+  t.refresh('d', [item('post', 4, { boost: true })]);
+  assert.deepEqual(t.boosters('post'), ['b', 'd', 'c'], 'a wrote the post, and b boosted it twice');
+  t.remove('d');
+  assert.deepEqual(t.boosters('post'), ['b', 'c']);
+  assert.deepEqual(t.boosters('unknown'), []);
+});
+
 test('treats items without a date as the oldest', () => {
   const t = createTimeline();
   t.add('a', [{ object: 'undated' }, item('a2', 2)], false);

@@ -221,9 +221,11 @@ label { display: block; font-size: 14px; font-weight: 500; margin: 8px 0 4px; }
 .boosted, .replying { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 14px; margin: 0 0 8px; }
 .boosted { padding-left: 30px; }
 .replying { margin: 2px 0 4px; font-size: 13px; }
-.boosted svg, .replying svg { width: 16px; height: 16px; }
+.boosted svg, .replying svg { width: 16px; height: 16px; flex: none; }
 .boosted a, .replying a { color: inherit; font-weight: 600; text-decoration: none; }
 .boosted a:hover, .replying a:hover { text-decoration: underline; }
+.boosted .more-boosts { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.boosted .more-boosts:hover { text-decoration: underline; }
 .cw { margin-top: 4px; }
 .cw > p { font-weight: 500; margin: 0 0 6px; }
 .cw-body { display: none; margin-top: 8px; overflow-wrap: anywhere; }

@@ -1,6 +1,6 @@
 // Who boosted or favourited a post, read when its count is clicked, from the shares or likes collection of the post.
 // ActivityPub defines these as the Announce and Like activities the post received, but many servers, such as Mastodon,
-// publish only their number.
+// publish only their number. Then the boosts in the outboxes read so far, which the card names, are listed instead.
 import { esc } from '../ui.js';
 import { avatar, handle, navLink } from './cards.js';
 
@@ -31,7 +31,9 @@ export function toggleWho(client, button) {
   if (closing) return;
   panel.dataset.kind = kind;
   panel.stop = new AbortController();
-  show(client, panel, WORDS[kind], button.dataset.at, card.dataset.url, panel.stop.signal);
+  const at = card.querySelector(`footer button[data-who="${kind}"]`)?.dataset.at;
+  const seen = kind === 'shares' ? card.querySelector(':scope > .boosted')?.dataset.by.split(' ').filter(Boolean) ?? [] : [];
+  show(client, panel, WORDS[kind], at, card.dataset.url, seen, panel.stop.signal);
 }
 
 function refusal(host, status) {
@@ -40,18 +42,27 @@ function refusal(host, status) {
   return status ? `${esc(host)} answered HTTP ${esc(status)}.` : `${esc(host)} did not answer.`;
 }
 
-async function show(client, panel, w, at, post, signal) {
+async function show(client, panel, w, at, post, seen, signal) {
   const paint = html => { if (!signal.aborted) panel.innerHTML = html; };
-  if (!at) return paint(`<p class="muted">${esc(hostOf(post))} publishes no list of ${w.noun} for this post.</p>`);
+  // A server that lists no accounts: what it says, then the boosts the outboxes read here show.
+  const unlisted = text => {
+    paint(`<p class="muted">${text}</p>`);
+    if (!seen.length || signal.aborted) return;
+    const list = document.createElement('ul');
+    for (const actor of seen) list.append(entry(client, { actor }, signal));
+    panel.insertAdjacentHTML('beforeend', '<p class="muted">The outboxes read here show boosts by:</p>');
+    panel.append(list);
+  };
+  if (!at) return unlisted(`${esc(hostOf(post))} publishes no list of ${w.noun} for this post.`);
   const host = hostOf(at);
   paint(`<p class="muted">Reading who ${w.verb} this post from ${esc(host)}\u2026</p>`);
   const got = await client.reactions(at, { signal }).catch(() => null);
   if (signal.aborted) return;
-  if (!got || got.status !== 200) return paint(`<p class="muted">${refusal(host, got?.status)}</p>`);
+  if (!got || got.status !== 200) return unlisted(refusal(host, got?.status));
   if (!got.items.length) {
-    return paint(got.total
-      ? `<p class="muted">${esc(host)} publishes only the number of ${w.noun}, not who ${w.verb} this post.</p>`
-      : `<p class="muted">No ${w.noun} yet.</p>`);
+    return unlisted(got.total
+      ? `${esc(host)} publishes only the number of ${w.noun}, not who ${w.verb} this post.`
+      : seen.length ? `${esc(host)} lists no ${w.noun}.` : `No ${w.noun} yet.`);
   }
   const listed = got.items.length;
   const note = got.total != null && got.total > listed

@@ -122,6 +122,17 @@ function media(list, sensitive) {
   return sensitive ? `<div class="hider"><button type="button" class="reveal">Sensitive media: show</button>${grid}</div>` : grid;
 }
 
+// Who boosted a post, one account or a list of them, newest first. Beyond three, a button opens the rest.
+export function boostedLine(by, { more = true } = {}) {
+  const list = [].concat(by ?? []);
+  if (!list.length) return '';
+  const name = b => navLink('profile', b.actor, esc(b.name || handle(b.actor, b)));
+  const names = list.length <= 3 || !more ? list.map(name)
+    : [...list.slice(0, 2).map(name), `<button type="button" class="more-boosts" data-who="shares" aria-expanded="false">${list.length - 2} more</button>`];
+  const joined = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  return `<p class="boosted" data-by="${esc(list.map(b => b.actor).join(' '))}">${ICONS.boost}<span>${joined} boosted</span></p>`;
+}
+
 // One post. `n` is what Comunica read about it; `info` is its author's profile, when known.
 // `replies` counts what is shown; `found` and `counted` compare what Comunica reached with the server's own count.
 // `listed` is what the replies collection of the post counts instead, where `more` says that it goes on.
@@ -158,7 +169,7 @@ export function statusCard(n, { info, focus = false, boostedBy, missing, extra =
     ? `<p class="when"><time datetime="${esc(n.published)}">${esc(fullTime(n.published))}</time></p>`
     : '';
   return `<article class="status${focus ? ' focus' : ''}${missing ? ' missing' : ''}" data-url="${esc(n.url)}">
-    ${boostedBy ? `<p class="boosted">${ICONS.boost}${navLink('profile', boostedBy.actor, esc(boostedBy.name || handle(boostedBy.actor, boostedBy)))} boosted</p>` : ''}
+    ${boostedLine(boostedBy)}
     <div class="status-row">
       ${n.author ? navLink('profile', n.author, avatar(n.author, info), 'avatar-link') : avatar(n.url, info)}
       <div class="status-main">
@@ -184,7 +195,7 @@ export function unreadableCard(url, status, boostedBy) {
     ? `${esc(host)} only shows this post to servers that sign their requests.`
     : status === 404 || status === 410 ? 'This post was deleted.' : status ? `${esc(host)} answered HTTP ${esc(status)}.` : `${esc(host)} did not answer.`;
   return `<article class="status unreadable" data-url="${esc(url)}">
-    ${boostedBy ? `<p class="boosted">${ICONS.boost}${navLink('profile', boostedBy.actor, esc(boostedBy.name || handle(boostedBy.actor, boostedBy)))} boosted</p>` : ''}
+    ${boostedLine(boostedBy, { more: false })}
     <div class="status-row"><span class="avatar lock">${ICONS.lock}</span><div class="status-main"><p class="muted">${why}</p><a href="${esc(url)}" target="_blank" rel="noopener">Open on ${esc(host)}</a></div></div>
   </article>`;
 }
