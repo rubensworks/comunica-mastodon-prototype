@@ -267,7 +267,7 @@ export function threadView(ctx, input) {
       if (depth <= skip) skip = Infinity;
       // Replies to a post that waits, wait with it. What is on screen stays.
       if (!nodes.has(url)) {
-        const why = depth > skip ? skipWhy : !e.parsed ? 'parsing' : !painted && (!e.early || !earlyReady) ? 'first paint' : inside ? 'held' : null;
+        const why = depth > skip ? skipWhy : !e.parsed ? 'parsing' : !painted && (!e.early || !earlyReady) ? 'first paint' : inside && !e.checked ? 'held' : null;
         if (why) {
           if (depth <= skip) [skip, skipWhy] = [depth, why];
           if (why === 'parsing') parsing++;
@@ -370,7 +370,11 @@ export function threadView(ctx, input) {
         onPhase: phase => { btn.textContent = `${PHASE_TEXT[phase] ?? 'Comparing'}\u2026`; },
       });
       result = { ...assembled, homeSession: ctx.session };
-      for (const p of result.posts) upsert(p);
+      // What the check found goes in place once parsed, as the reader asked for it.
+      for (const p of result.posts) {
+        upsert(p);
+        entries.get(p.url).checked = true;
+      }
       releasing = true;
       showSummary();
     } catch (err) {

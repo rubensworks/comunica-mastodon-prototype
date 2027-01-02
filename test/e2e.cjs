@@ -534,7 +534,8 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     await page.click('.reach-run');
     await page.waitForSelector('.reach-result .strats', { timeout: 60000 });
     assert.match(await text(page, '.reach-result > p'), /The reply walk reached 2 of 3 known replies/);
-    assert.ok(await page.isVisible('.thread .status >> text=Dan replies to Bob'), 'Dan, who never reached Alice\u2019s server, appears');
+    await page.waitForSelector('.thread .status >> text=Dan replies to Bob', { timeout: 5000 });
+    assert.ok(await page.isHidden('.new-posts button'), 'Dan, who never reached Alice\u2019s server, appears in place');
     assert.equal(await count(page, '.thread .status.missing'), 1, 'only Carol is greyed out');
     await shot(page, 'e2e-thread');
 
