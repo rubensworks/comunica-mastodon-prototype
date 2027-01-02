@@ -35,7 +35,7 @@ export const QUERIES = {
   // The path steers the traversal; the other patterns return each reply as soon as its document arrives.
   // Joining them instead would hold every result back until the traversal ends.
   walk: root => `${PREFIX}SELECT * WHERE {
-  { <${root}> (as:replies|as:first|as:next|as:items)+ ?node }
+  { <${root}> (as:replies|as:first|as:next|as:items|rdf:rest|rdf:first)+ ?node }
   UNION { ?reply as:inReplyTo ?parent }
   UNION { ?reply as:content ?content FILTER(lang(?content) = "") }
   UNION { ?reply as:published ?published }

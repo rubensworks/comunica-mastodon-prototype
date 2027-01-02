@@ -122,6 +122,24 @@ test('walks the replies when the root has no thread list, even when asked to use
   assert.equal(thread.strategies.walk.count, 2);
 });
 
+test('walks replies collections that list their items in order', async t => {
+  const m = await startMockFediverse();
+  t.after(() => m.close());
+  // The same servers with OrderedCollection and orderedItems, which JSON-LD reads as an RDF list, as Hermit Crab publishes them.
+  const ordered = value => Array.isArray(value) ? value.map(ordered) : value && typeof value === 'object'
+    ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k === 'items' ? 'orderedItems' : k,
+      k === 'type' && /^Collection(Page)?$/.test(v) ? `Ordered${v}` : ordered(v)]))
+    : value;
+  const orderedFetch = async (url, init) => {
+    const res = await fetch(url, init);
+    if (!(res.headers.get('content-type') ?? '').includes('activity+json')) return res;
+    return new Response(JSON.stringify(ordered(await res.json())), { status: res.status, headers: { 'content-type': 'application/activity+json' } });
+  };
+  const thread = await walkThread(m.root, { timeoutMs: 5000, fetch: orderedFetch });
+  assert.equal(thread.strategies.walk.count, 2);
+  assert.equal(thread.posts.get(m.dan).inWalk, true, 'followed on into the ordered replies of a reply');
+});
+
 test('finds the root through the Mastodon API when the start post needs signed requests', async t => {
   const m = await startMockFediverse();
   t.after(() => m.close());
