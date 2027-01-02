@@ -332,6 +332,21 @@ async function loadHome(page, posts) {
     mock.state.delays.delete(mock.bob);
     await slow.close();
 
+    // Authors are read for the cards near the screen.
+    const near = await browser.newPage({ viewport: { width: 1280, height: 400 } });
+    const actorsAsked = [];
+    near.on('request', r => {
+      const m = decodeURIComponent(r.url()).match(/\/users\/(\w+)$/);
+      if (m) actorsAsked.push(m[1]);
+    });
+    await near.goto(`${APP}?post=${encodeURIComponent(mock.root)}`);
+    await near.waitForSelector('.reach-run:enabled', { timeout: 60000 });
+    await near.waitForTimeout(500);
+    assert.ok(actorsAsked.includes('alice') && !actorsAsked.includes('bob') && !actorsAsked.includes('carol'), `only Alice, near the screen (${actorsAsked})`);
+    await near.evaluate(() => scrollTo(0, document.body.scrollHeight));
+    await near.waitForFunction(() => [...document.querySelectorAll('.thread .status .name')].map(e => e.textContent).join() === 'Alice,Bob,Carol', null, { timeout: 15000 });
+    await near.close();
+
     // Without the list, Comunica follows the reply links from the start.
     await page.uncheck('.use-list');
     await page.waitForFunction(() => /Comunica found 2 replies by following links/.test(document.querySelector('.walk-stats')?.textContent ?? ''), null, { timeout: 60000 });

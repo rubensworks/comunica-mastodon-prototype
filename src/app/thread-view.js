@@ -3,6 +3,7 @@
 import { esc, colsFor, strategyCards, summaryText, hiddenReplies, viaHomeNotice, reasonChip, REASON_TEXT } from '../ui.js';
 import { resolveViaHome } from '../auth.js';
 import { statusCard } from './cards.js';
+import { whenNear } from './near.js';
 
 const sec = ms => `${(ms / 1000).toFixed(1)} s`;
 const PHASE_TEXT = { walk: 'Following reply links', context: 'Reading the home server\u2019s list', 'origin-api': 'Asking the origin server\u2019s Mastodon API', home: 'Asking your server', probe: 'Checking the replies the walk missed' };
@@ -140,18 +141,24 @@ export function threadView(ctx, input) {
       ctx.client.note(p.url, { signal: ac.signal }).then(n => {
         if (n.author) e.note = n;
       }, () => {}).then(() => {
-        // A post its server refuses is drawn with the author its URL names.
-        const who = e.note?.author ?? actorGuess(p.url);
-        if (who && !ac.signal.aborted) {
-          ctx.client.author(who).then(info => {
-            e.info = info;
-            schedule(true);
-          });
-        }
+        e.settled = true;
+        askAuthor(e);
         drawn();
       });
     }
     schedule(true);
+  }
+
+  // The author of a card near the screen. A post its server refuses is drawn with the author its URL names.
+  function askAuthor(e) {
+    if (e.authorAsked || !e.near || !e.settled || ac.signal.aborted) return;
+    e.authorAsked = true;
+    const who = e.note?.author ?? actorGuess(e.p.url);
+    if (!who) return;
+    ctx.client.author(who).then(info => {
+      e.info = info;
+      schedule(true);
+    });
   }
 
   // What the chosen path made readable, and when.
@@ -273,6 +280,10 @@ export function threadView(ctx, input) {
           if (e.target === node && e.animationName === 'status-flash') node.classList.remove('enter');
         });
         nodes.set(url, node);
+        whenNear(node, ac.signal).then(() => {
+          e.near = true;
+          askAuthor(e);
+        }, () => {});
       }
       node.classList.toggle('root', url === root);
       node.style.setProperty('--d', Math.min(depth, 6));
