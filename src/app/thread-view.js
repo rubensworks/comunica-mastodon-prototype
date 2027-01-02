@@ -202,9 +202,6 @@ export function threadView(ctx, input) {
     // Requests to slow servers that the thread no longer waited for.
     const open = walkEnd == null ? 0 : ctx.client.fetcher.busy(mode === 'list' ? 'listed' : 'walk').active.length;
     if (open) setTimeout(schedule, 1000);
-    const late = !open ? '' : mode === 'list'
-      ? ` ${open} ${open === 1 ? 'is' : 'are'} still on the way from slow servers.`
-      : ` ${open} request${open === 1 ? ' is' : 's are'} still waiting for slow servers; what they bring is added.`;
     if (rootStatus != null && rootStatus !== 200) {
       stats.innerHTML = `The post\u2019s server answered HTTP ${esc(rootStatus)} to an unsigned request, so Comunica can\u2019t read this thread anonymously.${result ? '' : ' The reachability check can still ask the servers\u2019 APIs.'}`;
     } else if (walkStart == null) {
@@ -217,7 +214,7 @@ export function threadView(ctx, input) {
       const first = n ? `, the first after <b>${sec(times[0])}</b>` : '';
       stats.innerHTML = walkEnd == null
         ? `<span class="clock">${sec(elapsed())}</span> Comunica read ${esc(rootHost())}\u2019s own thread list and is now reading each reply from its own server: <b>${n}</b> so far${first}.`
-        : `${esc(rootHost())}\u2019s thread list named <b>${listed?.count ?? read + refused}</b> repl${listed?.count === 1 ? 'y' : 'ies'} (${listed?.requests ?? '?'} request${listed?.requests === 1 ? '' : 's'}). Comunica read <b>${read}</b> of them from their own servers${first}${n > 1 ? `, all within <b>${sec(times[n - 1])}</b>` : ''}.${late}${refused ? ` ${refused === 1 ? '1 is on a server that refuses unsigned requests or no longer has it' : `${refused} are on servers that refuse unsigned requests or no longer have them`}.` : ''} Replies that never reached ${esc(rootHost())} are not in its list${unlisted ? ', like the post you opened' : ''}; switch the setting off to follow the reply links instead.`;
+        : `${esc(rootHost())}\u2019s thread list named <b>${listed?.count ?? read + refused}</b> repl${listed?.count === 1 ? 'y' : 'ies'} (${listed?.requests ?? '?'} request${listed?.requests === 1 ? '' : 's'}). Comunica read <b>${read}</b> of them from their own servers${first}${n > 1 ? `, all within <b>${sec(times[n - 1])}</b>` : ''}.${refused ? ` ${refused === 1 ? '1 is on a server that refuses unsigned requests or no longer has it' : `${refused} are on servers that refuse unsigned requests or no longer have them`}.` : ''} Replies that never reached ${esc(rootHost())} are not in its list${unlisted ? ', like the post you opened' : ''}; switch the setting off to follow the reply links instead.`;
     } else if (walkEnd == null) {
       stats.innerHTML = `<span class="clock">${sec(elapsed())}</span> ${useList() && !hasList ? `${esc(rootHost())} keeps no thread list, so ` : ''}Comunica is following reply links across servers: <b>${n}</b> repl${n === 1 ? 'y' : 'ies'} so far${n ? `, the first after <b>${sec(times[0])}</b>` : ''}.`;
     } else if (!n && !hasList && !hasReplies) {
@@ -225,15 +222,16 @@ export function threadView(ctx, input) {
     } else {
       const half = n ? times[Math.ceil(n / 2) - 1] : 0;
       stats.innerHTML = (useList() && !hasList ? `${esc(rootHost())} keeps no thread list, so Comunica followed the reply links. ` : '') + (n
-        ? `Comunica found <b>${n}</b> repl${n === 1 ? 'y' : 'ies'} by following links. The first arrived after <b>${sec(times[0])}</b>${n > 2 ? `, half of them within <b>${sec(half)}</b>` : ''}, and ${thread?.strategies.walk?.early ? `after <b>${sec(walkEnd)}</b> only slow servers were left, so the thread stopped waiting for them.` : `following every link took <b>${sec(walkEnd)}</b>. A client that waits for the whole traversal would have shown nothing for ${sec(walkEnd)}.`}${late}`
-        : `Comunica found no replies by following links (${sec(walkEnd)}).${late}`);
+        ? `Comunica found <b>${n}</b> repl${n === 1 ? 'y' : 'ies'} by following links. The first arrived after <b>${sec(times[0])}</b>${n > 2 ? `, half of them within <b>${sec(half)}</b>` : ''}, and ${thread?.strategies.walk?.early ? `after <b>${sec(walkEnd)}</b> only slow servers were left, so the thread stopped waiting for them.` : `following every link took <b>${sec(walkEnd)}</b>. A client that waits for the whole traversal would have shown nothing for ${sec(walkEnd)}.`}`
+        : `Comunica found no replies by following links (${sec(walkEnd)}).`);
     }
     const track = $q('.arrivals');
     track.hidden = rootStatus != null && rootStatus !== 200;
     if (walkStart != null) {
       const span = Math.max(elapsed(), times.at(-1) ?? 0, 1000);
       $q('.track').innerHTML = `${times.map(t => `<i style="left:${(100 * t) / span}%"></i>`).join('')}${walkEnd == null ? '' : '<b style="left:100%"></b>'}`;
-      $q('.axis-end').textContent = walkEnd == null ? sec(span) : `done ${sec(walkEnd)}`;
+      // On the axis, which keeps its height, unlike the text above.
+      $q('.axis-end').textContent = walkEnd == null ? sec(span) : `done ${sec(walkEnd)}${open ? `, ${open} still on the way from slow servers` : ''}`;
     }
     const live = walkStart != null && walkEnd == null;
     el.classList.toggle('live', live);
