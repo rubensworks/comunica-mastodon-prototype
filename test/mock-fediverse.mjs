@@ -122,6 +122,7 @@ export async function startMockFediverse() {
       if (frankOutbox[full]) return json(res, 200, frankOutbox[full], 'application/activity+json');
       if (ivyOutbox[full]) return json(res, 200, ivyOutbox[full], 'application/activity+json');
       if (pathname === '/api/v1/statuses/3/context') return json(res, 200, { ancestors: [status('1', root, null, 'Root post by Alice', 'alice')], descendants: [] });
+      if (pathname === '/api/v1/statuses/3') return json(res, 200, status('3', carol, '1', 'Carol replies to Alice', 'carol'));
       return json(res, 401, { error: 'Request not signed' });
     }
     if (docs[full]) {
@@ -134,6 +135,8 @@ export async function startMockFediverse() {
       return json(res, 200, { ancestors: [], descendants: [status('2', bob, '1', 'Bob replies to Alice', `bob@${hostOf(B)}`), status('3', carol, '1', 'Carol replies to Alice', `carol@${hostOf(C)}`)] });
     }
     if (pathname === '/api/v1/statuses/1') return json(res, 200, { ...status('1', root, null, 'Root post by Alice', 'alice'), replies_count: 2 });
+    // For a post that tests add on A, in reply to Carol's.
+    if (pathname === '/api/v1/statuses/9/context') return json(res, 200, { ancestors: [status('1', root, null, 'Root post by Alice', 'alice'), status('3', carol, '1', 'Carol replies to Alice', `carol@${hostOf(C)}`)], descendants: [] });
     if (pathname === '/api/v1/apps' && req.method === 'POST') {
       state.apps++;
       return json(res, 200, { client_id: 'cid', client_secret: 'csecret', redirect_uri: body.redirect_uris });

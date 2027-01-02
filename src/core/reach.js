@@ -125,10 +125,11 @@ export async function walkThread(input, opts = {}) {
   let rootApi = null;
   const ids = await ask('Find the post', QUERIES.canonical(input), [input], tagged('root'));
   let root = ids.find(r => r.id === input)?.id ?? ids[0]?.id ?? input;
-  const focus = root;
+  let focus = root;
   let rootInfo = await readPost(root, 'root');
   if (rootInfo.status === null) rootInfo.status = statusOf(input);
   let blocked = rootInfo.status !== 200;
+  const openedInfo = rootInfo;
   for (let hops = 0; rootInfo.parent && hops < 25; hops++) {
     const up = await readPost(rootInfo.parent, 'root');
     if (up.status !== 200) {
@@ -140,8 +141,11 @@ export async function walkThread(input, opts = {}) {
     rootInfo = up;
   }
   // A server that requires signed requests hides the way up, but its Mastodon API may still name the root.
+  let openedApi = null;
   if (blocked) {
-    rootApi = await rootViaOriginApi(input, tagged('root', { direct: true })).catch(() => null);
+    const api = await viaOriginApi(input, tagged('root', { direct: true }), { self: openedInfo.status !== 200 }).catch(() => null);
+    rootApi = api?.root ?? null;
+    openedApi = api?.self ? api : null;
     if (rootApi && rootApi.uri !== root) {
       root = rootApi.uri;
       rootInfo = await readPost(root, 'root');
@@ -157,13 +161,25 @@ export async function walkThread(input, opts = {}) {
   }
   rootPost.context = rootInfo.context ?? null;
   rootPost.hasReplies = !!rootInfo.replies;
-  onRoot(rootPost, rootInfo.status, chain[0]?.[0] ?? root);
+  // The opened post, also when the way up is refused: then its own document, or else its server's Mastodon API, tells it.
+  if (!chain.length && openedInfo.status !== 200) focus = openedApi?.self.uri ?? root;
+  onRoot(rootPost, rootInfo.status, focus);
   for (const [url, info] of chain) {
     const p = post(url);
     p.parent = info.parent;
     p.content = info.content;
     p.published = info.published;
     p.readable = true;
+    onPost(p);
+  }
+  if (focus !== root && !chain.length) {
+    const p = post(focus);
+    if (openedInfo.status === 200) {
+      Object.assign(p, { parent: openedInfo.parent, content: openedInfo.content, published: openedInfo.published, readable: true });
+    } else {
+      Object.assign(p, { parent: openedApi.parent ?? undefined, apiContent: openedApi.self.content, published: openedApi.self.created_at, readable: false });
+      p.author = acctOf(openedApi.self, root) ?? p.author;
+    }
     onPost(p);
   }
 
@@ -239,7 +255,7 @@ export async function walkThread(input, opts = {}) {
     await timed('context', () => readList('Server\u2019s thread list'));
     listed = strategies.context.available;
     if (listed) {
-      const known = new Set([root, ...chain.map(([url]) => url)]);
+      const known = new Set([root, ...chain.map(([url]) => url), ...(posts.get(focus)?.readable ? [focus] : [])]);
       const todo = [...posts.values()].filter(p => p.inContext && !known.has(p.url));
       await timed('listed', async () => {
         await Promise.all(todo.map(async p => {
@@ -351,18 +367,22 @@ const acctOf = (status, root) => {
   return acct ? `@${acct.includes('@') ? acct : `${acct}@${new URL(root).host}`}` : null;
 };
 
-// Without ActivityPub access, a Mastodon post's REST API still reveals its thread's root.
-async function rootViaOriginApi(input, fetch) {
+// Without ActivityPub access, a Mastodon post's REST API still reveals its thread's root, and with `self` the post itself.
+async function viaOriginApi(input, fetch, { self: withSelf = false } = {}) {
   const u = new URL(input);
   const id = u.pathname.match(/\/(\d+)\/?$/)?.[1];
   if (!id) throw new Error('Not a Mastodon post link');
   const res = await fetch(`${u.origin}/api/v1/statuses/${id}/context`, { headers: { accept: 'application/json' } });
   if (!res.ok) throw new Error(`${u.host} answered HTTP ${res.status} for this post`);
   const { ancestors = [] } = await res.json();
-  if (ancestors.length) return ancestors[0];
-  const self = await fetch(`${u.origin}/api/v1/statuses/${id}`, { headers: { accept: 'application/json' } });
-  if (!self.ok) throw new Error(`${u.host} answered HTTP ${self.status} for this post`);
-  return self.json();
+  if (ancestors.length && !withSelf) return { root: ancestors[0] };
+  const answer = await fetch(`${u.origin}/api/v1/statuses/${id}`, { headers: { accept: 'application/json' } });
+  if (!answer.ok) {
+    if (ancestors.length) return { root: ancestors[0] };
+    throw new Error(`${u.host} answered HTTP ${answer.status} for this post`);
+  }
+  const self = await answer.json();
+  return { root: ancestors[0] ?? self, self, parent: ancestors.at(-1)?.uri };
 }
 
 function assemble({ input, root, rootInfo, posts, strategies, log, statusOf }) {

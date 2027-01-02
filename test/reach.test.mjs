@@ -143,10 +143,26 @@ test('walks replies collections that list their items in order', async t => {
 test('finds the root through the Mastodon API when the start post needs signed requests', async t => {
   const m = await startMockFediverse();
   t.after(() => m.close());
-  const r = await reachability(`${m.C}/@carol/3`, { timeoutMs: 5000 });
-  assert.equal(r.root, m.root);
+  const opened = [];
+  const thread = await walkThread(`${m.C}/@carol/3`, { timeoutMs: 5000, onRoot: (p, status, focus) => opened.push(focus), onPost: p => opened.push([p.url, p.parent, p.readable, p.apiContent]) });
+  assert.equal(thread.root, m.root);
+  assert.equal(thread.focus, m.carol, 'the opened post stays the one in focus, by the URI its API gives');
+  assert.deepEqual(opened, [m.carol, [m.carol, m.root, false, '<p>Carol replies to Alice</p>']], 'and it is shown from the API at once');
+  const r = await thread.compare();
   assert.equal(r.strategies.walk.count, 2);
   assert.equal(r.strategies['origin-api'].count, 2);
+});
+
+test('keeps the opened post in focus when only a post above it needs signed requests', async t => {
+  const m = await startMockFediverse();
+  t.after(() => m.close());
+  const erin = `${m.A}/users/erin/statuses/9`;
+  m.docs[erin] = { '@context': 'https://www.w3.org/ns/activitystreams', id: erin, type: 'Note', attributedTo: `${m.A}/users/erin`, content: '<p>Erin replies to Carol</p>', inReplyTo: m.carol, published: '2026-12-01T10:05:00Z' };
+  const posts = [];
+  const thread = await walkThread(erin, { timeoutMs: 5000, onPost: p => posts.push([p.url, p.parent, p.readable]) });
+  assert.equal(thread.root, m.root, 'the root comes from the Mastodon API');
+  assert.equal(thread.focus, erin);
+  assert.deepEqual(posts, [[erin, m.carol, true]], 'the opened post is shown at once, from its own document');
 });
 
 test('adds the signed-in home server view', async t => {

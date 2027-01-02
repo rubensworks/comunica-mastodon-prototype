@@ -75,6 +75,9 @@ export function threadView(ctx, input) {
   let frame = 0;
   let dirty = false;
   let scrolledToFocus = false;
+  // The view keeps the opened post where it is on screen until the reader scrolls.
+  let following = true;
+  for (const type of ['wheel', 'touchstart', 'keydown', 'mousedown']) addEventListener(type, () => { following = false; }, { passive: true, signal: ac.signal });
   const counted = new Map();
 
   function countReplies(url) {
@@ -204,17 +207,35 @@ export function threadView(ctx, input) {
     }
     if (!scrolledToFocus && focus && focus !== root && nodes.get(focus)?.isConnected && scrollY < 80) {
       scrolledToFocus = true;
-      nodes.get(focus).scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
+      nodes.get(focus).scrollIntoView({ block: 'center' });
     }
+  }
+
+  // The card the reader looks at: the opened post while the view follows it, else the first card on screen once the
+  // page is scrolled. At the top of the page there is none, and the page stays at the top.
+  function anchor() {
+    if (following && focus && focus !== root) return nodes.get(focus)?.isConnected ? nodes.get(focus) : null;
+    if (scrollY <= 0) return null;
+    return [...list.children].find(li => li.getBoundingClientRect().bottom > 0) ?? null;
+  }
+  // Changes above the anchor, such as replies landing there or the status growing, scroll the page by as much.
+  function steady(change) {
+    const a = anchor();
+    const before = a?.getBoundingClientRect().top;
+    change();
+    const by = a?.isConnected ? a.getBoundingClientRect().top - before : 0;
+    if (by) scrollBy(0, by);
   }
 
   function paint() {
     frame = 0;
-    paintStats();
-    if (dirty) {
-      dirty = false;
-      paintPosts();
-    }
+    steady(() => {
+      paintStats();
+      if (dirty) {
+        dirty = false;
+        paintPosts();
+      }
+    });
     if (walkStart != null && walkEnd == null && !ac.signal.aborted) schedule();
   }
   function schedule(changed = false) {
@@ -309,7 +330,7 @@ export function threadView(ctx, input) {
     if (walkStart != null) walkEnd = mode === 'list' ? (t.strategies.context?.ms ?? 0) + (t.strategies.listed?.ms ?? 0) : t.strategies.walk?.ms ?? performance.now() - walkStart;
     walked = true;
     ctx.setTitle(`Thread on ${new URL(t.root).host}`);
-    reachButton();
+    steady(reachButton);
     schedule(true);
   }, err => {
     if (ac.signal.aborted) return;

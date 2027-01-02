@@ -327,6 +327,31 @@ async function loadHome(page, posts) {
     assert.equal(await count(page, '.thread .status'), 3, 'the thread is complete after coming back');
     assert.match(await text(page, '.thread .status.focus'), /Bob replies to Alice/, 'the opened reply stays in focus');
 
+    // Opened at a reply, the view keeps that reply where it is on screen while a late reply lands above it.
+    const erin = `${mock.B}/users/erin/statuses/9`;
+    const listed = mock.docs[mock.ctx].first.items;
+    mock.docs[erin] = { '@context': 'https://www.w3.org/ns/activitystreams', id: erin, type: 'Note', attributedTo: `${mock.B}/users/erin`, content: '<p>Erin replies to Alice first</p>', inReplyTo: mock.root, context: mock.ctx, published: '2026-12-01T09:59:00Z' };
+    mock.docs[mock.ctx].first.items = [mock.root, erin, ...listed.slice(1)];
+    mock.state.delays.set(erin, 2000);
+    const low = await browser.newPage({ viewport: { width: 1280, height: 420 } });
+    await low.goto(`${APP}?post=${encodeURIComponent(mock.bob)}`);
+    await low.waitForSelector('.thread .status.focus');
+    await low.waitForTimeout(700);
+    const focusTop = () => low.$eval('.thread .status.focus', e => e.getBoundingClientRect().top);
+    const before = await focusTop();
+    await low.waitForSelector('.thread .status >> text=Erin replies to Alice first', { timeout: 15000 });
+    assert.ok(await low.evaluate(() => scrollY) > 0, 'the page scrolled to the opened reply');
+    assert.ok(Math.abs(await focusTop() - before) < 1, `the opened reply did not move (${before} px, then ${await focusTop()} px)`);
+    assert.deepEqual(await low.$$eval('.thread .status .content', els => els.map(e => e.textContent.split(' ')[0])), ['Root', 'Erin', 'Bob'], 'the late reply went above it');
+    // Opened at a reply that its server only shows to signed requests, the view still shows it in focus, from that server's API.
+    await low.goto(`${APP}?post=${encodeURIComponent(`${mock.C}/@carol/3`)}`);
+    await low.waitForSelector('.reach-run', { timeout: 60000 });
+    assert.match(await text(low, '.thread .status.focus'), /Carol replies to Alice/);
+    await low.close();
+    mock.docs[mock.ctx].first.items = listed;
+    delete mock.docs[erin];
+    mock.state.delays.delete(erin);
+
     // Sign in, then let the home server fetch the reply that needs signed requests.
     await page.click('.exit');
     await page.fill('#open-input', mock.bob);
