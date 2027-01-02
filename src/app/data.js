@@ -93,6 +93,8 @@ const toRow = b => Object.fromEntries([...b].map(([k, v]) => [k.value, v.value])
 const AS = 'https://www.w3.org/ns/activitystreams#';
 const ACTOR_TYPES = new Set(['Person', 'Service', 'Application', 'Group', 'Organization'].map(t => AS + t));
 const isIri = v => /^https?:\/\//.test(v ?? '');
+// The end of an RDF list, which an empty `orderedItems` is.
+const NIL = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#nil';
 const num = v => (v == null || v === '' ? null : Number(v));
 const hex = buf => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
 // Only secure contexts can hash; elsewhere every page read again counts as changed.
@@ -476,7 +478,7 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
       let first = null;
       const fresh = [];
       for (const r of rows) {
-        if (isIri(r.member) && !found.has(r.member)) {
+        if (isIri(r.member) && r.member !== NIL && !found.has(r.member)) {
           found.add(r.member);
           fresh.push(r.member);
         }
