@@ -31,9 +31,11 @@ const routeOf = page => Object.fromEntries(new URL(page.url()).searchParams);
 // While a home timeline loads, the posts shown first stay where they are, and later ones that would land on or above
 // the screen wait behind the new posts button. Showing them gives the whole timeline.
 async function loadHome(page, posts) {
-  await page.waitForSelector('.home-view .timeline > li', { timeout: 30000 });
-  const spots = () => page.$$eval('.home-view .timeline > li', els => els.map((e, i) => {
-    e.dataset.e2e ??= String(i);
+  await page.waitForSelector('.home-view .timeline > li.placeholder', { timeout: 30000 });
+  await page.waitForSelector('.home-view .timeline > li:not(.placeholder)', { timeout: 30000 });
+  assert.equal(await count(page, '.home-view .timeline > li.placeholder'), 0, 'the placeholders go at the first paint');
+  const spots = () => page.$$eval('.home-view .timeline > li', els => els.map(e => {
+    e.dataset.e2e ??= String(window.e2eCards = (window.e2eCards ?? 0) + 1);
     return [e.dataset.e2e, e.getBoundingClientRect().top];
   }));
   const first = await spots();
@@ -107,8 +109,12 @@ async function loadHome(page, posts) {
     await home.goto(APP);
     await home.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('local proxy'));
     await home.fill('#home-input', ruben);
+    // Frank's outbox answers after the first paint, so his post, which lands on the screen tall enough for all posts, waits.
+    await home.setViewportSize({ width: 1280, height: 1600 });
+    mock.state.delays.set(`${mock.C}/users/frank/outbox?page=true`, 5000);
     await home.click('#home');
     assert.ok(await loadHome(home, 9), 'posts newer than the first ones shown waited behind the button');
+    mock.state.delays.clear();
     assert.deepEqual(routeOf(home), { home: ruben });
     assert.equal(await text(home, '.col-title'), 'Home of Ruben');
     assert.equal(await text(home, '.home-status'), 'Posts of Ruben and 4 of the 5 accounts they follow, from 4 servers.');

@@ -192,6 +192,10 @@ label { display: block; font-size: 14px; font-weight: 500; margin: 8px 0 4px; }
 .status:hover { background: color-mix(in srgb, var(--ink) 3%, var(--card)); }
 .status.focus, .status.unreadable, .status.loading { cursor: default; }
 .timeline .status.loading { min-height: 150px; }
+.placeholder { padding: 14px 16px; border-bottom: 1px solid var(--line); min-height: 150px; }
+.placeholder i { display: block; height: 12px; margin: 8px 0 14px; border-radius: 6px; background: var(--alt); animation: blink 1.2s ease-in-out infinite; }
+.placeholder i:first-child { width: 40%; margin-top: 4px; }
+.placeholder i:last-child { width: 70%; }
 .status.focus { background: color-mix(in srgb, var(--acc) 6%, var(--card)); }
 .status-row { display: flex; gap: 12px; }
 .status-main { flex: 1; min-width: 0; }
@@ -347,5 +351,5 @@ label { display: block; font-size: 14px; font-weight: 500; margin: 8px 0 4px; }
   .actions { gap: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .thread > li.enter, .requests li, .meter.busy .pulse, .queries li.running .ql::before, .avatar.skeleton { animation: none; }
+  .thread > li.enter, .requests li, .meter.busy .pulse, .queries li.running .ql::before, .avatar.skeleton, .placeholder i { animation: none; }
 }

@@ -7,6 +7,11 @@ import { handle, navLink } from './cards.js';
 import { outboxItem } from './outbox-item.js';
 
 const PAGE = 10;
+// The first paint waits at most this long after the first followed account has posts.
+const FIRST_PAINT_WAIT = 3000;
+const PLACEHOLDERS = 4;
+// How long the first paint waits for the boosted posts it would show.
+const BOOST_WAIT = 1500;
 const MAX_PAGES = 50;
 const MAX_EMPTY_PAGES = 3;
 const REFUSED = new Set([401, 403]);
@@ -27,7 +32,7 @@ export function homeView(ctx, input) {
       <p class="home-note muted">Read in your browser from the public outbox of each account, newest first, without a server of your own. Posts for followers only are not included.</p>
     </section>
     <div class="new-posts" hidden><button type="button"></button></div>
-    <ol class="timeline" aria-label="Posts"></ol>
+    <ol class="timeline" aria-label="Posts">${'<li class="placeholder" aria-hidden="true"><div class="status-row"><span class="avatar skeleton"></span><div class="status-main"><i></i><i></i><i></i></div></div></li>'.repeat(PLACEHOLDERS)}</ol>
     <div class="more-box"><button type="button" class="ghost more" hidden>Show older posts</button></div>`;
   const $q = sel => el.querySelector(sel);
   const ac = new AbortController();
@@ -48,6 +53,11 @@ export function homeView(ctx, input) {
   let target = PAGE;
   let filling = null;
   let loading = true;
+  let allRead = false;
+  let firstFollowed = 0;
+  let painted = false;
+  let painting = null;
+  const loads = new WeakMap();
   let storage = null;
   try {
     storage = globalThis.localStorage;
@@ -107,7 +117,7 @@ export function homeView(ctx, input) {
       li = document.createElement('li');
       cards.set(key, li);
       keys.set(li, key);
-      outboxItem(ctx, li, item, item.note, infos.get(item.source), signal, { eager });
+      loads.set(li, outboxItem(ctx, li, item, item.note, infos.get(item.source), signal, { eager }));
       resizes?.observe(li);
     }
     return li;
@@ -118,6 +128,18 @@ export function homeView(ctx, input) {
   // Below the screen, posts come and go as the timeline fills. The button starts over from the top.
   function render({ release = false } = {}) {
     const list = $q('.timeline');
+    if (!painted) {
+      if (!painting && paintable()) {
+        // Boosted posts on the first screen are read before it is painted, so they do not grow on it.
+        const first = timeline.visible().slice(0, PAGE).map(item => loads.get(card(keyOf(item), item, true)));
+        painting = Promise.race([Promise.allSettled(first), new Promise(r => setTimeout(r, BOOST_WAIT))]).then(() => {
+          painted = true;
+          list.replaceChildren();
+          if (!signal.aborted) render();
+        });
+      }
+      return;
+    }
     const fixed = new Set(release ? [] : [...list.children].filter(li => li.getBoundingClientRect().top < innerHeight));
     const kept = new Set([...fixed].map(li => keys.get(li)));
     const visible = timeline.visible(item => kept.has(keyOf(item)));
@@ -164,6 +186,10 @@ export function homeView(ctx, input) {
     recheckEnd();
   }
 
+  // The profile's own posts are read first and are usually older than those of the accounts it follows, so the first
+  // paint waits for half of those accounts, or a few seconds after the first of them has posts, or for all of them.
+  const paintable = () => allRead || (firstFollowed > 0 && (read * 2 >= expected || performance.now() - firstFollowed >= FIRST_PAINT_WAIT));
+
   $q('.new-posts button').onclick = () => {
     render({ release: true });
     scrollTo(0, 0);
@@ -188,6 +214,10 @@ export function homeView(ctx, input) {
     const more = pg.next && !seen.has(pg.next) && seen.size < MAX_PAGES && empty < MAX_EMPTY_PAGES ? pg.next : null;
     next.set(actor, more);
     timeline.add(actor, items, !!more);
+    if (!firstFollowed && actor !== me.actor && items.length) {
+      firstFollowed = performance.now();
+      setTimeout(() => signal.aborted || render(), FIRST_PAINT_WAIT);
+    }
     return true;
   }
 
@@ -319,12 +349,16 @@ export function homeView(ctx, input) {
       progress();
       await Promise.all(reads);
     }
+    allRead = true;
+    render();
     memory.flush();
     await filling;
     loading = false;
   })().catch(err => {
     loading = false;
-    if (!signal.aborted) status(`Could not read this profile: ${esc(err.message)}`);
+    if (signal.aborted) return;
+    $q('.timeline').replaceChildren();
+    status(`Could not read this profile: ${esc(err.message)}`);
   });
 
   return {

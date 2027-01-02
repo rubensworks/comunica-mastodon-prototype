@@ -87,7 +87,8 @@ export async function startMockFediverse() {
     [`${hank}/following`]: { '@context': AS, id: `${hank}/following`, type: 'OrderedCollection', totalItems: 2, orderedItems: [ivy, `${C}/users/carol`] },
   });
   const status = (id, uri, parentId, text, acct) => ({ id, uri, in_reply_to_id: parentId, content: `<p>${text}</p>`, created_at: at(uri), account: { acct } });
-  const state = { codes: new Map(), tokens: new Set(), apps: 0 };
+  // `delays` holds back the answer for a URL by some milliseconds, to test what arrives late.
+  const state = { codes: new Map(), tokens: new Set(), apps: 0, delays: new Map() };
 
   const handle = which => async (req, res) => {
     const origin = { A, B, C }[which];
@@ -99,6 +100,7 @@ export async function startMockFediverse() {
       res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
     }
     if (req.method === 'OPTIONS') return end(res, 204);
+    if (state.delays.has(full)) await new Promise(r => setTimeout(r, state.delays.get(full)));
     const handleOnA = which === 'A' && pathname === '/.well-known/webfinger' && searchParams.get('resource')?.match(new RegExp(`^acct:(ruben|eve)@${hostOf(A).replace(/\./g, '\\.')}$`))?.[1];
     if (handleOnA) return json(res, 200, { subject: `acct:${handleOnA}@${hostOf(A)}`, links: [{ rel: 'self', type: 'application/activity+json', href: `${S}/ap/${handleOnA}` }] }, 'application/jrd+json');
     const body = req.method === 'POST' ? await readBody(req) : null;
