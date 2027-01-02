@@ -6,6 +6,7 @@ import { walkThread } from '../core/reach.js';
 const PREFIX = `PREFIX as: <https://www.w3.org/ns/activitystreams#>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 PREFIX schema: <http://schema.org#>
+PREFIX wf: <https://purl.archive.org/socialweb/webfinger#>
 `;
 
 export const Q = {
@@ -20,6 +21,7 @@ export const Q = {
   OPTIONAL { ?actor as:following ?following }
   OPTIONAL { ?actor as:url ?url }
   OPTIONAL { ?actor as:published ?published }
+  OPTIONAL { ?actor wf:webfinger ?webfinger }
 }`,
   fields: `${PREFIX}SELECT ?name ?value WHERE {
   ?actor as:preferredUsername ?username ; as:attachment ?field .
@@ -93,6 +95,12 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     for (let i = fetcher.log.length - 1; i >= 0; i--) if (fetcher.log[i].url === url) return fetcher.log[i].status;
     return null;
   };
+  // Whether a document was read directly from its server or through the proxy.
+  const routeOf = url => {
+    for (let i = fetcher.log.length - 1; i >= 0; i--) if (fetcher.log[i].url === url && fetcher.log[i].status > 0) return fetcher.log[i].route;
+    return null;
+  };
+  const handles = new Map();
 
   async function select(label, sparql, source, { tag, signal, priority } = {}) {
     const done = onQuery(label, sparql);
@@ -122,7 +130,27 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     return {
       actor: pick('actor'), username: pick('username'), name, summary: pick('summary'), icon: pick('icon'), header: pick('header'),
       outbox: pick('outbox'), followers: pick('followers'), following: pick('following'), url: pick('url'), published: pick('published'),
+      webfinger: pick('webfinger'),
     };
+  }
+
+  // The handle an actor claims (FEP-2c59), once WebFinger on the domain in it points back to the actor.
+  function claimedHandle(actor, claim, { signal } = {}) {
+    const m = claim?.match(/^(?:acct:)?@?([^@\s/]+)@([^@\s/]+)$/);
+    if (!m || !isIri(actor)) return Promise.resolve(null);
+    const [, user, domain] = m;
+    const found = `@${user}@${domain}`;
+    const u = new URL(actor);
+    if (domain.toLowerCase() === u.host.toLowerCase()) return Promise.resolve(found);
+    const key = `${actor} ${found}`;
+    if (!handles.has(key)) {
+      const lookup = `${u.protocol}//${domain}/.well-known/webfinger?resource=${encodeURIComponent(`acct:${user}@${domain}`)}`;
+      handles.set(key, fetcher.forTag('webfinger', { signal })(lookup, { headers: { accept: 'application/jrd+json' } })
+        .then(res => (res.ok ? res.json() : null))
+        .then(jrd => (jrd?.links?.some(l => l.rel === 'self' && l.href === actor) ? found : null))
+        .catch(() => (handles.delete(key), null)));
+    }
+    return handles.get(key);
   }
 
   // An account through its server's Mastodon API, for servers that refuse unsigned requests for actor documents.
@@ -153,14 +181,17 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     if (rows.length) {
       const p = { ...fromRows(rows), source: 'comunica' };
       p.host = new URL(p.actor).host;
-      const [fields, posts, followers, following] = await Promise.all([
+      const [fields, posts, followers, following, handle] = await Promise.all([
         select('Read profile fields', Q.fields, url, { tag: 'profile', signal }),
         p.outbox && select('Count posts', Q.total(p.outbox), p.outbox, { tag: 'counts', signal }),
         p.followers && select('Count followers', Q.total(p.followers), p.followers, { tag: 'counts', signal }),
         p.following && select('Count follows', Q.total(p.following), p.following, { tag: 'counts', signal }),
+        claimedHandle(p.actor, p.webfinger, { signal }),
       ]);
       p.fields = fields.map(f => ({ name: f.name, value: f.value }));
       p.counts = { posts: num(posts?.[0]?.total), followers: num(followers?.[0]?.total), following: num(following?.[0]?.total) };
+      p.handle = handle ?? undefined;
+      p.routes = [url, p.outbox, p.followers, p.following].map(routeOf).filter(Boolean);
       return p;
     }
     const status = statusOf(url);
@@ -210,7 +241,12 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
   function author(url, { priority = 'low', tag = 'author' } = {}) {
     if (!authors.has(url)) {
       authors.set(url, select('Read author', Q.actor, url, { tag, priority })
-        .then(rows => (rows.length ? fromRows(rows) : null), () => null));
+        .then(async rows => {
+          if (!rows.length) return null;
+          const info = fromRows(rows);
+          info.handle = (await claimedHandle(info.actor, info.webfinger)) ?? undefined;
+          return info;
+        }, () => null));
     }
     return authors.get(url);
   }
@@ -280,5 +316,5 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
 
   const thread = (url, opts) => walkThread(url, { ...opts, fetcher, onQuery });
 
-  return { fetcher, statusOf, profile, note, notesIn, author, refusedAuthor, members, outbox, page, thread, api, replyCount };
+  return { fetcher, statusOf, routeOf, profile, note, notesIn, author, refusedAuthor, members, outbox, page, thread, api, replyCount };
 }

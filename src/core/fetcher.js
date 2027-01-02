@@ -23,7 +23,49 @@ const bundledContext = url => CONTEXTS[url.replace(/^http:/, 'https:').replace(/
 // Statuses that say something about the document itself, so asking again soon would not change them.
 const CACHEABLE = new Set([200, 401, 403, 404, 410]);
 
-// Polite fetch wrapper: per-host and global concurrency limits, timeouts, optional proxy, a request log,
+// Servers allow cross-origin reads per kind of path: Mastodon does for actors and its API, not for outboxes.
+export function pathKind(url) {
+  const u = new URL(url);
+  const segments = u.pathname.split('/').filter(Boolean);
+  return `${u.host} ${segments[0] ?? ''}/${segments.length}`;
+}
+
+const NEEDS_PROXY = 'traversodon:needs-proxy';
+const NEEDS_PROXY_MS = 24 * 60 * 60 * 1000;
+
+// The kinds of paths that refused a direct request, kept for a day so that they go straight to the proxy.
+export function proxyMemory(storage, now = Date.now) {
+  const read = () => {
+    try {
+      return JSON.parse(storage?.getItem(NEEDS_PROXY) ?? '{}') ?? {};
+    } catch {
+      return {};
+    }
+  };
+  const fresh = at => now() - at < NEEDS_PROXY_MS;
+  const known = new Map(Object.entries(read()).filter(([, at]) => fresh(at)));
+  return {
+    has: kind => known.has(kind) && (fresh(known.get(kind)) || !known.delete(kind)),
+    add(kind) {
+      known.set(kind, now());
+      const stored = Object.fromEntries(Object.entries({ ...read(), ...Object.fromEntries(known) }).filter(([, at]) => fresh(at)));
+      try {
+        storage?.setItem(NEEDS_PROXY, JSON.stringify(stored));
+      } catch {}
+    },
+  };
+}
+
+const browserStorage = () => {
+  try {
+    return globalThis.document ? globalThis.localStorage : null;
+  } catch {
+    return null;
+  }
+};
+
+// Polite fetch wrapper: per-host and global concurrency limits, timeouts, a request log,
+// an optional proxy for documents that servers refuse to share cross-origin,
 // and optionally a cache that also merges concurrent requests for the same document.
 export function createFetcher({
   fetch: baseFetch = globalThis.fetch.bind(globalThis),
@@ -37,6 +79,7 @@ export function createFetcher({
   cache = false,
   cacheMs = 10 * 60 * 1000,
   cacheSize = 800,
+  memory = proxyMemory(browserStorage()),
 } = {}) {
   const log = [];
   const queue = [];
@@ -77,27 +120,43 @@ export function createFetcher({
         }
         controller.abort(reason);
       };
-      job.run = async () => {
-        const stop = [controller.signal, signal].find(s => s?.aborted);
-        if (stop) return reject(stop.reason);
-        const entry = { url, host, tag, status: 0, ms: 0 };
+      const attempt = async route => {
+        const entry = { url, host, tag, status: 0, ms: 0, route };
         const t0 = Date.now();
         log.push(entry);
         onRequest(entry, 'start');
         try {
-          const useProxy = proxy && !direct;
           const signals = AbortSignal.any([controller.signal, signal, AbortSignal.timeout(timeoutMs)].filter(Boolean));
-          const res = await baseFetch(useProxy ? proxy + encodeURIComponent(url) : url, { ...init, headers, signal: signals });
+          const res = await baseFetch(route === 'proxy' ? proxy + encodeURIComponent(url) : url, { ...init, headers, signal: signals });
           const body = await res.arrayBuffer();
           entry.status = res.status;
           entry.ms = Date.now() - t0;
           onRequest(entry, 'end');
-          resolve({ status: res.status, statusText: res.statusText, headers: [...res.headers], body, url: useProxy ? url : res.url || url });
+          return { status: res.status, statusText: res.statusText, headers: [...res.headers], body, url: route === 'proxy' ? url : res.url || url, route };
         } catch (error) {
           entry.status = -1;
           entry.error = error.name === 'TimeoutError' ? 'timeout' : (error.message || error.name);
+          // Browsers report a refused cross-origin read as a TypeError, like a network failure.
+          entry.refused = route === 'direct' && error.name === 'TypeError' && Boolean(proxy) && !direct;
           entry.ms = Date.now() - t0;
           onRequest(entry, 'end');
+          throw error;
+        }
+      };
+      job.run = async () => {
+        const stop = [controller.signal, signal].find(s => s?.aborted);
+        if (stop) return reject(stop.reason);
+        const kind = pathKind(url);
+        try {
+          if (proxy && !direct && memory.has(kind)) return resolve(await attempt('proxy'));
+          try {
+            resolve(await attempt('direct'));
+          } catch (error) {
+            if (error.name !== 'TypeError' || !proxy || direct || controller.signal.aborted || signal?.aborted) throw error;
+            memory.add(kind);
+            resolve(await attempt('proxy'));
+          }
+        } catch (error) {
           reject(error);
         }
       };
@@ -114,6 +173,7 @@ export function createFetcher({
     return job;
   }
 
+  // direct: never use the proxy, for requests that must go to the server itself.
   function forTag(tag, { direct = false, priority = 'normal', signal: callSignal } = {}) {
     return (input, init = {}) => {
       const url = typeof input === 'string' ? input : (input.url ?? String(input));
@@ -125,7 +185,7 @@ export function createFetcher({
       const headers = new Headers(init.headers);
       if (userAgent) headers.set('user-agent', userAgent);
       if (headers.get('accept')?.includes('application/n-quads')) headers.set('accept', AP_ACCEPT);
-      const key = cache && !headers.has('authorization') ? `${direct ? 'direct' : 'proxy'} ${headers.get('accept')} ${url}` : null;
+      const key = cache && !headers.has('authorization') ? `${direct ? 'direct ' : ''}${headers.get('accept')} ${url}` : null;
       let hit = key && store.get(key);
       if (hit && Date.now() - hit.at > cacheMs) {
         store.delete(key);
@@ -151,7 +211,7 @@ export function createFetcher({
         job.result.then(record => {
           if (!settle()) return;
           if (hit) {
-            const entry = { url, host, tag, status: record.status, ms: 0, cached: true };
+            const entry = { url, host, tag, status: record.status, ms: 0, cached: true, route: record.route };
             log.push(entry);
             onRequest(entry, 'cache');
           }

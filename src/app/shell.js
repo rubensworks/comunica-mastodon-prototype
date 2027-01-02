@@ -39,7 +39,7 @@ export function createApp(el, { getProxy, getSession, onExit }) {
     </main>
     <aside class="activity" id="activity" aria-label="Under the hood">
       <div class="act-head"><h2>Under the hood</h2><button type="button" class="ghost act-close">Close</button></div>
-      <p class="act-lede">Everything this client shows comes from Comunica queries over public ActivityPub documents. These are the requests they make, live.</p>
+      <p class="act-lede">Everything this client shows comes from Comunica queries over public ActivityPub documents. These are the requests they make, live: directly to each server, or through the proxy for documents a server does not share cross-origin.</p>
       <dl class="act-figs">
         <div><dt>Requests</dt><dd data-m="requests">0</dd></div>
         <div><dt>In flight</dt><dd data-m="flight">0</dd></div>
@@ -85,7 +85,8 @@ export function createApp(el, { getProxy, getSession, onExit }) {
         path = u.pathname + u.search;
       } catch {}
       li.className = 'pending';
-      li.innerHTML = `<span class="st">\u2026</span><span class="where"><b>${esc(entry.host)}</b><span>${esc(path)}</span></span><span class="tag">${esc(TAGS[entry.tag] ?? entry.tag)}</span><span class="ms"></span>`;
+      const route = entry.route === 'proxy' ? '<span class="route">via proxy</span> ' : '';
+      li.innerHTML = `<span class="st">\u2026</span><span class="where"><b>${esc(entry.host)}</b><span>${esc(path)}</span></span><span class="tag">${route}${esc(TAGS[entry.tag] ?? entry.tag)}</span><span class="ms"></span>`;
       requestsEl.prepend(li);
       rows.set(entry, li);
       while (requestsEl.children.length > MAX_ROWS) requestsEl.lastElementChild.remove();
@@ -96,8 +97,12 @@ export function createApp(el, { getProxy, getSession, onExit }) {
       if (li) {
         const ok = entry.status === 200;
         li.className = ok ? 'ok' : entry.status === 401 || entry.status === 403 ? 'signed' : 'bad';
-        li.querySelector('.st').textContent = entry.status > 0 ? entry.status : entry.error === 'timeout' ? 'time' : 'err';
+        li.querySelector('.st').textContent = entry.status > 0 ? entry.status : entry.error === 'timeout' ? 'time' : entry.refused ? 'cors' : 'err';
         li.querySelector('.ms').textContent = `${entry.ms} ms`;
+        if (entry.refused) {
+          li.classList.add('refused');
+          li.title = 'The server does not allow this cross-origin read, so it is asked again through the proxy.';
+        }
       }
     }
     schedule();

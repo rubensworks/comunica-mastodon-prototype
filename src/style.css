@@ -183,6 +183,8 @@ label { display: block; font-size: 14px; font-weight: 500; margin: 8px 0 4px; }
 .requests .where b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .requests .where span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "Geist Mono", ui-monospace, monospace; font-size: 11.5px; }
 .requests .tag { grid-column: 3; grid-row: 1; color: var(--muted); font-size: 12px; text-align: right; }
+.requests .route { font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-right: 2px; }
+.requests .refused .st { background: var(--alt); color: var(--muted); }
 .requests .ms { grid-column: 3; grid-row: 2; color: var(--muted); font: 11.5px "Geist Mono", ui-monospace, monospace; text-align: right; }
 
 /* Posts */

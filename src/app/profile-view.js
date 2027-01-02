@@ -21,11 +21,15 @@ export function profileView(ctx, input) {
   ctx.setTitle('Profile');
 
   function head(p) {
-    const info = { username: p.username, icon: p.icon, name: p.name };
+    const info = { username: p.username, icon: p.icon, name: p.name, handle: p.handle };
     const host = p.host ?? new URL(p.actor).host;
     const joined = Date.parse(p.published) ? new Date(p.published).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : '';
+    const routes = new Set(p.routes);
+    const how = !routes.has('proxy') ? 'directly, as it allows cross-origin reads'
+      : routes.has('direct') ? 'partly through the proxy, as it allows cross-origin reads of only some of them'
+        : 'through the proxy, as it does not allow cross-origin reads';
     const source = p.source === 'comunica'
-      ? `Read with Comunica from ${esc(host)}\u2019s ActivityPub documents.`
+      ? `Read with Comunica from ${esc(host)}\u2019s ActivityPub documents, ${how}.`
       : `${esc(host)} refuses unsigned requests for profile documents (HTTP ${esc(p.refused ?? '?')}), so this header comes from its Mastodon API. The posts below are still read with Comunica.`;
     const el2 = $q('.profile-head');
     el2.classList.remove('loading');
@@ -81,7 +85,7 @@ export function profileView(ctx, input) {
 
   (async () => {
     const p = await ctx.client.profile(input, { signal });
-    self = { actor: p.actor, name: p.name, username: p.username, icon: p.icon };
+    self = { actor: p.actor, name: p.name, username: p.username, icon: p.icon, handle: p.handle };
     ctx.setTitle(p.name || handle(p.actor, p));
     head(p);
     const ob = p.outbox ? await ctx.client.outbox(p.outbox, { signal }) : { status: null };

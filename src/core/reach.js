@@ -108,7 +108,7 @@ export async function walkThread(input, opts = {}) {
     } catch (error) {
       strategies[name] = { available: false, reason: error.message, ms: Date.now() - t0 };
     }
-    const mine = fetcher.log.slice(before).filter(e => e.tag === name && !e.cached);
+    const mine = fetcher.log.slice(before).filter(e => e.tag === name && !e.cached && !e.refused);
     strategies[name].requests = mine.length;
     strategies[name].hosts = new Set(mine.map(e => e.host)).size;
   };

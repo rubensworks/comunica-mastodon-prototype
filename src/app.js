@@ -10,7 +10,8 @@ import { route } from './app/cards.js';
 const REPO = 'https://github.com/rubensworks/comunica-mastodon-prototype';
 const healthy = url => fetch(new URL('/proxy/health', url), { signal: AbortSignal.timeout(5000) }).then(r => r.ok).catch(() => false);
 
-// The client needs a proxy: Mastodon sends no CORS headers on ActivityPub documents.
+// The client needs a proxy: Mastodon sends no CORS headers on most ActivityPub documents.
+// Requests still go directly to the server first; see src/core/fetcher.js.
 let proxy = '';
 let proxyReady = Promise.resolve();
 const detectProxy = () => (proxyReady = findProxy());

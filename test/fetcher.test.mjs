@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createFetcher } from '../src/core/fetcher.js';
+import { createFetcher, pathKind, proxyMemory } from '../src/core/fetcher.js';
 
 function fakeNetwork() {
   const calls = [];
@@ -84,4 +84,100 @@ test('low priority requests wait for the others', async () => {
   net.open('https://b.example/low');
   await low;
   assert.deepEqual(net.calls, ['https://a.example/busy', 'https://c.example/normal', 'https://b.example/low']);
+});
+
+// A network where some kinds of paths refuse cross-origin reads, as browsers report them: a TypeError.
+function corsNetwork(refused = () => false) {
+  const calls = [];
+  const fetch = async (url, init) => {
+    calls.push(url);
+    if (init.signal?.aborted) throw init.signal.reason;
+    if (url.startsWith(PROXY)) return new Response('proxied', { status: decodeURIComponent(url.slice(PROXY.length)).includes('secret') ? 401 : 200 });
+    if (url.includes('abort')) throw new DOMException('stopped', 'AbortError');
+    if (refused(url)) throw new TypeError('Failed to fetch');
+    return new Response('direct', { status: url.includes('secret') ? 401 : 200 });
+  };
+  return { fetch, calls };
+}
+const PROXY = 'https://proxy.example/proxy?url=';
+const via = url => PROXY + encodeURIComponent(url);
+const memoryStorage = () => {
+  const data = new Map();
+  return { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), data };
+};
+
+test('path kinds are a host, a first path segment and a number of segments', () => {
+  assert.equal(pathKind('https://m.example/users/alice'), 'm.example users/2');
+  assert.equal(pathKind('https://m.example/users/alice/outbox?page=true'), 'm.example users/3');
+  assert.equal(pathKind('https://s.example/'), 's.example /0');
+});
+
+test('requests go directly to servers that allow it', async () => {
+  const net = corsNetwork();
+  const seen = [];
+  const f = createFetcher({ fetch: net.fetch, proxy: PROXY, memory: proxyMemory(null), onRequest: (e, stage) => stage === 'end' && seen.push(e.route) });
+  assert.equal(await (await f.forTag('x')('https://s.example/ruben')).text(), 'direct');
+  assert.deepEqual(net.calls, ['https://s.example/ruben']);
+  assert.deepEqual(seen, ['direct']);
+});
+
+test('a refused direct request is retried through the proxy, and its kind of path goes there next time', async () => {
+  const net = corsNetwork(url => url.includes('/outbox'));
+  const entries = [];
+  const f = createFetcher({ fetch: net.fetch, proxy: PROXY, memory: proxyMemory(null), onRequest: (e, stage) => stage === 'end' && entries.push(e) });
+  const first = await f.forTag('outbox')('https://m.example/users/alice/outbox');
+  assert.equal(await first.text(), 'proxied');
+  assert.equal(first.url, 'https://m.example/users/alice/outbox', 'a proxied response keeps its own URL');
+  assert.equal(await (await f.forTag('outbox')('https://m.example/users/bob/outbox?page=true')).text(), 'proxied');
+  assert.equal(await (await f.forTag('author')('https://m.example/users/bob')).text(), 'direct', 'another kind still goes directly');
+  assert.deepEqual(net.calls, [
+    'https://m.example/users/alice/outbox', via('https://m.example/users/alice/outbox'),
+    via('https://m.example/users/bob/outbox?page=true'),
+    'https://m.example/users/bob',
+  ]);
+  assert.deepEqual(entries.map(e => [e.route, e.status, Boolean(e.refused)]), [['direct', -1, true], ['proxy', 200, false], ['proxy', 200, false], ['direct', 200, false]]);
+  assert.deepEqual(f.log.map(e => e.route), ['direct', 'proxy', 'proxy', 'direct'], 'every network request is logged');
+});
+
+test('concurrent refused requests of a new kind all fall back', async () => {
+  const net = corsNetwork(url => url.includes('/outbox'));
+  const f = createFetcher({ fetch: net.fetch, proxy: PROXY, memory: proxyMemory(null) });
+  const texts = await Promise.all(['a', 'b', 'c'].map(u => f.forTag('outbox')(`https://m.example/users/${u}/outbox`).then(r => r.text())));
+  assert.deepEqual(texts, ['proxied', 'proxied', 'proxied']);
+});
+
+test('HTTP errors and aborts are answers, not reasons to use the proxy', async () => {
+  const net = corsNetwork();
+  const f = createFetcher({ fetch: net.fetch, proxy: PROXY, memory: proxyMemory(null) });
+  assert.equal((await f.forTag('x')('https://m.example/users/secret')).status, 401);
+  await assert.rejects(f.forTag('x')('https://m.example/abort'), { name: 'AbortError' });
+  assert.deepEqual(net.calls, ['https://m.example/users/secret', 'https://m.example/abort']);
+});
+
+test('direct requests never use the proxy, and without a proxy everything is direct', async () => {
+  const refused = url => url.includes('/outbox');
+  const withProxy = corsNetwork(refused);
+  const f = createFetcher({ fetch: withProxy.fetch, proxy: PROXY, memory: proxyMemory(null) });
+  await assert.rejects(f.forTag('api', { direct: true })('https://m.example/users/a/outbox'), TypeError);
+  assert.deepEqual(withProxy.calls, ['https://m.example/users/a/outbox']);
+  const alone = corsNetwork(refused);
+  const g = createFetcher({ fetch: alone.fetch, memory: proxyMemory(null) });
+  await assert.rejects(g.forTag('outbox')('https://m.example/users/a/outbox'), TypeError);
+  assert.deepEqual(alone.calls, ['https://m.example/users/a/outbox']);
+});
+
+test('refused kinds are remembered in storage for a day', async () => {
+  let now = 1000;
+  const storage = memoryStorage();
+  const net = corsNetwork(url => url.includes('/outbox'));
+  const f = createFetcher({ fetch: net.fetch, proxy: PROXY, memory: proxyMemory(storage, () => now) });
+  await f.forTag('outbox')('https://m.example/users/a/outbox');
+  assert.deepEqual(JSON.parse(storage.data.get('traversodon:needs-proxy')), { 'm.example users/3': 1000 });
+
+  const later = proxyMemory(storage, () => now);
+  assert.equal(later.has('m.example users/3'), true, 'a new page load skips the direct attempt');
+  now += 24 * 60 * 60 * 1000;
+  assert.equal(later.has('m.example users/3'), false, 'a day later, the direct request is tried again');
+  assert.equal(proxyMemory(storage, () => now).has('m.example users/3'), false);
+  assert.equal(proxyMemory({ getItem: () => 'not json', setItem: () => { throw new Error('full'); } }).has('x'), false, 'broken storage is ignored');
 });

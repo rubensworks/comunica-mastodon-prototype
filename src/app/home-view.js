@@ -159,7 +159,7 @@ export function homeView(ctx, input) {
 
   (async () => {
     const p = await ctx.client.profile(input, { signal });
-    me = { actor: p.actor, name: p.name, username: p.username, icon: p.icon, outbox: p.outbox };
+    me = { actor: p.actor, name: p.name, username: p.username, icon: p.icon, handle: p.handle, outbox: p.outbox };
     ctx.setTitle(`Home of ${p.name || handle(p.actor, p)}`);
     infos.set(me.actor, me);
     const reads = [readAccount(me.actor)];

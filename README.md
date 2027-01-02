@@ -74,6 +74,8 @@ The list costs two to four times fewer requests. Times vary a lot between runs a
 
 A profile can be plain files: an actor document, an outbox and post documents, on any static web server. Traversodon reads them like any other server, including a post whose `inReplyTo` points into a thread elsewhere: opening it climbs into that thread and reads the rest from the other servers. Tested with Python's built-in file server, which serves the files as `application/json`. The end-to-end test also reads a home timeline from a static profile in `test/fixtures/static-site`, built with [Hermit Crab](https://github.com/rubensworks/hermit-crab.js), which turns Markdown posts into these documents and also writes the WebFinger files and nginx configuration.
 
+An actor's handle can be on another domain than the actor, such as `@test@rubensworks.net` for `https://social.rubensworks.net/test`. Actors can say so in a `webfinger` property ([FEP-2c59](https://w3id.org/fep/2c59)); Traversodon shows that handle once WebFinger on its domain points back to the actor, and otherwise the handle made from the actor's host.
+
 What a static host cannot do, because all of it needs something that receives requests:
 
 - Be followed or notified: following, replies and mentions are delivered to an inbox. Without one, nobody can follow the profile from Mastodon, and replies never reach it.
@@ -110,7 +112,11 @@ The [findings page](https://rubensworks.github.io/comunica-mastodon-prototype/fi
 
 ## Why the client needs a proxy
 
-Mastodon sends CORS headers on its REST API, but not on ActivityPub documents such as statuses, `replies` and `contexts`. A browser cannot read those directly, so the client goes through a proxy. The page uses, in this order: the local proxy that serves it, a proxy URL saved on the page, or the hosted proxy set in `src/config.js` (the live page uses a Cloudflare Worker at `thread-xray-proxy.rubensworks.workers.dev`). Without any of them, the client explains this and how to run one.
+Mastodon sends CORS headers on its REST API, WebFinger and actors, but not on other ActivityPub documents such as outboxes, statuses, `replies` and `contexts`. A browser cannot read those directly, so the client goes through a proxy for them.
+
+Every request goes to the server directly first. If the browser refuses to share the response, the client asks again through the proxy, and from then on sends that kind of path on that server (its host, first path segment and number of segments, such as `mastodon.social users/3` for outboxes and following lists) straight to the proxy, for a day. Servers that allow cross-origin reads of everything, such as [Hermit Crab](https://github.com/rubensworks/hermit-crab.js) sites, are read without the proxy. The request log marks requests that went through the proxy, and the direct attempts that were refused. Errors such as `401` are answers, not refusals: the proxy sends the same unsigned request, so it is not tried for them.
+
+The page uses, in this order: the local proxy that serves it, a proxy URL saved on the page, or the hosted proxy set in `src/config.js` (the live page uses a Cloudflare Worker at `thread-xray-proxy.rubensworks.workers.dev`). Without any of them, the client explains this and how to run one.
 
 [`proxy/`](proxy/) holds the proxy as a Cloudflare Worker, with deploy steps. To run everything locally instead:
 

@@ -31,8 +31,9 @@ export const fullTime = iso => (Date.parse(iso) ? new Date(iso).toLocaleString(u
 const count = n => (n == null ? '' : n >= 10000 ? `${Math.round(n / 1000)}K` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n));
 export const bigCount = n => (n == null ? '?' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1000)}K` : n.toLocaleString());
 
-// @user@host for an actor, from what we know about it or else from its URL.
+// @user@host for an actor: its verified handle, or else from what we know about it and its URL.
 export function handle(actor, info) {
+  if (info?.handle) return info.handle;
   try {
     const u = new URL(actor);
     const user = info?.username ?? decodeURIComponent(u.pathname.match(/\/(?:users\/|@)([^/]+)\/?$/)?.[1] ?? u.pathname.split('/').filter(Boolean).pop() ?? '');
