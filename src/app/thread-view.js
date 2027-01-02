@@ -286,6 +286,11 @@ export function threadView(ctx, input) {
         }
       }
       let node = nodes.get(url);
+      // A drawn reply that would move among the cards on screen, because its parent or its date arrived, stays put.
+      if (node && inside && !e.checked && list.children[i] !== node) {
+        held++;
+        continue;
+      }
       if (!node) {
         node = document.createElement('li');
         node.className = walked || reduceMotion() ? '' : 'enter';

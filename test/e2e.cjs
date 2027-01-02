@@ -734,6 +734,33 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     delete mock.docs[erin];
     mock.state.delays.delete(erin);
 
+    // A reply drawn before its parent arrived would move up among the cards on screen once the parent does. It stays
+    // put instead, and moves with its parent when the button is pressed.
+    const late = `${mock.B}/users/erin/statuses/10`;
+    const faye = `${mock.B}/users/faye/statuses/11`;
+    const note = (id, content, inReplyTo, published) => ({ '@context': 'https://www.w3.org/ns/activitystreams', id, type: 'Note', attributedTo: id.replace(/\/statuses\/.*/, ''), content, inReplyTo, context: mock.ctx, published });
+    mock.docs[late] = note(late, '<p>Erin answers late</p>', mock.root, '2026-12-01T09:58:00Z');
+    mock.docs[faye] = note(faye, '<p>Faye replies to Erin</p>', late, '2026-12-01T10:30:00Z');
+    mock.docs[mock.ctx].first.items = [mock.root, late, faye, ...listed.slice(1)];
+    mock.state.delays.set(late, 2500);
+    const orphan = await browser.newPage();
+    await orphan.goto(`${APP}?post=${encodeURIComponent(mock.root)}`);
+    await orphan.waitForSelector('.thread .status >> text=Faye replies to Erin', { timeout: 15000 });
+    await orphan.waitForTimeout(500);
+    const cardTops = () => orphan.$$eval('.thread > li', els => els.map(e => Math.round(e.getBoundingClientRect().top)));
+    const drawnTops = await cardTops();
+    await orphan.waitForSelector('.new-posts button >> text=Show 2 new replies', { timeout: 15000 });
+    assert.deepEqual(await cardTops(), drawnTops, 'nothing on screen moved when the parent arrived');
+    await orphan.click('.new-posts button');
+    await orphan.waitForSelector('.thread .status >> text=Erin answers late');
+    const order = await orphan.$$eval('.thread .status .content', els => els.map(e => e.textContent.split(' ')[0]));
+    assert.deepEqual(order.slice(0, 3), ['Root', 'Erin', 'Faye'], `the reply went under its parent (${order.join(', ')})`);
+    await orphan.close();
+    mock.docs[mock.ctx].first.items = listed;
+    delete mock.docs[late];
+    delete mock.docs[faye];
+    mock.state.delays.delete(late);
+
     // Sign in, then let the home server fetch the reply that needs signed requests.
     await page.click('.exit');
     await page.fill('#open-input', mock.bob);
