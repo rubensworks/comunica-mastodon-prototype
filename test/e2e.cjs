@@ -1,4 +1,5 @@
-// Browser test of the built client against mock servers: profiles, home timelines, boosts, threads, reachability and sign-in.
+// Browser test of the built client against mock servers: profiles, home timelines, boosts, threads, reachability, sign-in
+// and the home screen app.
 // Needs Playwright and a build: npm run build && node test/e2e.cjs
 // Optional: XRAY_REAL=1 also opens a real example thread and profile. SHOTS=<dir> saves screenshots.
 const { spawn } = require('node:child_process');
@@ -774,6 +775,103 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
       await hosted.waitForSelector('.profile-head .display-name', { timeout: 30000 });
       assert.ok((await hosted.textContent('#proxy-status')).includes('hosted proxy'), 'the hosted proxy is used by default');
     }
+
+    // The home screen app: an installable manifest, the app shell without the network, and a launch that opens the
+    // views it showed last, Back leading through them, where the reader was.
+    const phone = await browser.newContext({ viewport: { width: 390, height: 700 }, hasTouch: true });
+    await phone.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: APP });
+    const pwa = await phone.newPage();
+    pwa.on('pageerror', e => errors.push(e.message));
+    await pwa.goto(APP);
+    const cdp = await phone.newCDPSession(pwa);
+    const manifest = await cdp.send('Page.getAppManifest');
+    assert.deepEqual(manifest.errors, [], 'the manifest parses');
+    assert.equal(manifest.url, `${APP}manifest.webmanifest`);
+    await pwa.evaluate(() => navigator.serviceWorker.ready.then(() => null));
+    await pwa.reload();
+    assert.ok(await pwa.evaluate(() => !!navigator.serviceWorker.controller), 'the service worker serves the app');
+    assert.deepEqual((await cdp.send('Page.getInstallabilityErrors')).installabilityErrors, [], 'installable');
+    const savedViews = () => pwa.evaluate(() => JSON.parse(localStorage.getItem('traversodon:last-view')));
+    const homeRead = async p => {
+      await p.waitForFunction(() => /^Posts of/.test(document.querySelector('.home-status')?.textContent)
+        && !document.querySelector('.home-view .timeline .loading, .home-view .timeline .placeholder'), null, { timeout: 30000 });
+      if (await p.isVisible('.new-posts button')) await p.click('.new-posts button');
+    };
+
+    await pwa.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('local proxy'));
+    await pwa.fill('#home-input', ruben);
+    await pwa.click('#home');
+    await homeRead(pwa);
+    await pwa.locator('.home-view .timeline .status', { hasText: 'Root post by Alice' }).locator('.content').click();
+    await pwa.waitForSelector('.thread-view .status.focus');
+    assert.deepEqual((await savedViews()).stack.map(s => Object.keys(Object.fromEntries(new URLSearchParams(s)))), [['home'], ['post']]);
+
+    const launched = await phone.newPage();
+    launched.on('pageerror', e => errors.push(e.message));
+    await launched.goto(`${APP}?launch`);
+    await launched.waitForSelector('.thread-view .status.focus');
+    assert.deepEqual(Object.keys(routeOf(launched)), ['post'], 'a launch opens the last view');
+    assert.ok(await launched.isVisible('.col-head .back'), 'with Back to the view before it');
+    await launched.click('.col-head .back');
+    await launched.waitForSelector('.home-view .timeline .status');
+    assert.deepEqual(routeOf(launched), { home: ruben });
+    await launched.close();
+
+    // Where the reader was: the post at the top of the screen, put back as the timeline fills after a launch.
+    await pwa.click('.col-head .back');
+    await homeRead(pwa);
+    const spotted = pwa.locator('.home-view .timeline .status', { hasText: 'Eve\'s post number 3.' });
+    const spottedUrl = await spotted.getAttribute('data-url');
+    const spotTop = await pwa.evaluate(url => {
+      const post = [...document.querySelectorAll('article.status')].find(a => a.dataset.url === url);
+      const top = Math.round(document.querySelector('.col-head').getBoundingClientRect().bottom) + 4;
+      scrollBy(0, post.getBoundingClientRect().top - top);
+      return top;
+    }, spottedUrl);
+    await pwa.waitForFunction(url => JSON.parse(localStorage.getItem('traversodon:last-view')).spot?.url === url, spottedUrl);
+    assert.equal((await savedViews()).spot.top, spotTop, 'the first post below the bars');
+    const relaunched = await phone.newPage();
+    relaunched.on('pageerror', e => errors.push(e.message));
+    await relaunched.goto(`${APP}?launch`);
+    await relaunched.waitForFunction(([url, top]) => {
+      const post = [...document.querySelectorAll('.home-view article.status')].find(a => a.dataset.url === url);
+      return post && Math.abs(post.getBoundingClientRect().top - top) < 2;
+    }, [spottedUrl, spotTop], { timeout: 20000 });
+    assert.deepEqual(routeOf(relaunched), { home: ruben }, 'the start URL gave way to the view');
+    await relaunched.close();
+
+    // Without the network, the app still opens, and says what it cannot reach.
+    await phone.setOffline(true);
+    await pwa.goto(`${APP}?launch`);
+    await pwa.waitForSelector('#app .views .notice');
+    assert.deepEqual(routeOf(pwa), { home: ruben });
+    assert.ok(await pwa.evaluate(() => getComputedStyle(document.querySelector('.app-bar')).position === 'sticky'), 'with its styles');
+    await phone.setOffline(false);
+
+    // A link carries the accounts followed here, the profile and the thread list setting to another browser's storage.
+    await pwa.goto(APP);
+    await pwa.evaluate(a => {
+      localStorage.setItem('traversodon:follows', JSON.stringify([{ actor: a }, { handle: '@zoe@b.test' }]));
+      localStorage.setItem('xray:thread-list', 'off');
+    }, alice);
+    await pwa.reload();
+    await pwa.click('#transfer-copy');
+    await pwa.waitForFunction(() => /^Copied a link with 2 accounts and your profile/.test(document.getElementById('transfer-note').textContent));
+    const link = await pwa.evaluate(() => navigator.clipboard.readText());
+    assert.match(link, /^http:\/\/localhost:\d+\/#transfer=/);
+    const elsewhere = await browser.newContext({ viewport: { width: 390, height: 700 } });
+    const tab2 = await elsewhere.newPage();
+    tab2.on('pageerror', e => errors.push(e.message));
+    await tab2.goto(link);
+    await tab2.waitForFunction(() => /^This link holds 2 accounts and your profile/.test(document.getElementById('transfer-note').textContent));
+    assert.equal(await tab2.evaluate(() => localStorage.getItem('traversodon:follows')), null, 'nothing is taken before Import');
+    await tab2.click('#transfer-import');
+    await tab2.waitForFunction(() => /^Imported 2 accounts and your profile .*: 2 new here\.$/.test(document.getElementById('transfer-note').textContent));
+    assert.deepEqual(await tab2.evaluate(() => [JSON.parse(localStorage.getItem('traversodon:follows')).length, localStorage.getItem('traversodon:me'), localStorage.getItem('xray:thread-list'), location.hash]), [2, ruben, 'off', '']);
+    assert.equal(await tab2.inputValue('#home-input'), ruben);
+    assert.match(await text(tab2, '#local-note'), /^You follow 2 accounts in this browser\.$/);
+    await elsewhere.close();
+    await phone.close();
 
     const findings = await newPage();
     await findings.goto(`${APP}findings.html`);

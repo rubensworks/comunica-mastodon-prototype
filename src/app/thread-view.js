@@ -15,7 +15,7 @@ const PARSE_WAIT = 2000;
 // post, the posts above it and placeholders show.
 const FIRST_PAINT_WAIT = 3000;
 const PLACEHOLDERS = 3;
-const LIST_KEY = 'xray:thread-list';
+export const LIST_KEY = 'xray:thread-list';
 const useList = () => localStorage.getItem(LIST_KEY) !== 'off';
 const refusal = status => (status === 401 || status === 403 ? `refuses unsigned requests (HTTP ${status})`
   : status === 404 || status === 410 ? `says it is gone (HTTP ${status})` : `could not be read${status ? ` (HTTP ${status})` : ''}`);

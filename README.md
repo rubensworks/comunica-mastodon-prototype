@@ -78,7 +78,7 @@ The home timeline above needs a profile whose following list is public. **Your t
 - **Export** downloads the list as an ActivityStreams `OrderedCollection` of actor IRIs, the shape of a `following` collection. **Import a file** takes such a collection (an export, or a saved following collection), a JSON list, or the `following_accounts.csv` that Mastodon exports, which holds handles. A handle gets its actor from WebFinger when the timeline first reads it, and the list keeps that actor.
 - Changes show at once: a removed account's posts leave the screen, and an added account's posts join like a late outbox, behind the new posts button when they would land on or above the screen. A change in another tab of the same browser shows too.
 
-The list is kept in `localStorage` under `traversodon:follows`, so it stays in this browser: export it to move it to another one. Posts for followers only stay out of reach, since nothing signs the requests.
+The list is kept in `localStorage` under `traversodon:follows`, so it stays in this browser: export it, or copy a link with it (see [the home screen app](#the-home-screen-app)), to move it to another one. Posts for followers only stay out of reach, since nothing signs the requests.
 
 ## Discovery
 
@@ -190,6 +190,16 @@ npm start   # builds the app and serves it, plus a proxy, on http://localhost:87
 
 The page detects the local proxy automatically. The local proxy runs the same code as the Worker: it only forwards to public `https` hosts, only passes on JSON, only answers the origins in its allowlist (`XRAY_ALLOWED_ORIGINS` adds more), and identifies itself with a generic user agent (`XRAY_USER_AGENT` changes it). On the GitHub Pages site, you can paste the URL of a proxy you run, such as `http://localhost:8787/proxy?url=`.
 
+## The home screen app
+
+Traversodon installs as a web app: on iPhone or iPad, open it in Safari, tap **Share**, then **Add to Home Screen**; elsewhere, use **Install** in the browser menu.
+
+- It opens full screen at `./?launch` (the `start_url` in `public/manifest.webmanifest`) and goes back to the views it showed last, in `localStorage` under `traversodon:last-view`, with Back leading through them. In the last view it puts the post that was at the top of the screen back where it was, once that post loads, and stops as soon as you touch the page. A post that loads only after **Show older posts** is not found, and the view stays at the top.
+- A service worker (`src/sw.js`; the build writes `dist/sw.js` with the list of files) keeps the app shell only: the pages, the built files, the manifest and the icons. Pages come from the network, or from the kept copy when the network fails or takes more than 3 seconds. Fediverse documents, the proxy and fonts never pass through it.
+- On iOS, the home screen app keeps its own storage, apart from Safari's: the accounts you follow in Safari are not in it. **Copy a link with them**, under **Home screen app** on the start page, copies a link with the accounts followed here, the profile whose home timeline you read and the thread list setting; paste it under **Import** in the app, or open it in another browser. Nothing is imported before you press **Import**, and sign-ins stay behind.
+- In the home screen app, the client asks for persistent storage (`navigator.storage.persist()`), which WebKit grants by its own heuristics, and says whether it got it. Without it, the system may clear the storage when space runs low.
+- The status bar is drawn over the page (`black-translucent`), so a dark strip fills `env(safe-area-inset-top)` and the bars move down by as much; iOS 26.1 and later sometimes draw their own band instead, and then the inset is 0. The icons are drawn from `public/icons/icon.svg` with `node scripts/icons.cjs`.
+
 ## Signing in
 
 Signing in is optional. The page registers an app on your server with the scopes `read:search read:statuses` and uses PKCE. The token stays in your browser's `localStorage`, and signing out revokes it. Your server then:
@@ -203,7 +213,7 @@ Signing in is optional. The page registers an app on your server with the scopes
 npm run dev       # Vite dev server on :5173; also run `npm run proxy`
                   # and paste http://localhost:8787/proxy?url= as the proxy URL
 npm test          # core logic against a mock fediverse, and the proxy
-npm run build && npm run e2e   # Playwright: profiles, boosts, threads, reachability, the query panel, back and exit, sign-in, no proxy
+npm run build && npm run e2e   # Playwright: profiles, boosts, threads, reachability, the query panel, back and exit, sign-in, no proxy, the home screen app
 ```
 
 `npm run e2e` takes `XRAY_REAL=1`, which also opens an example thread and profile on the real fediverse, and `SHOTS=<dir>`, which saves screenshots.

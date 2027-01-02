@@ -12,11 +12,14 @@
   --parent: light-dark(#ffb08a, #9a4a26);
   --gone: light-dark(#8d929a, #6b7078);
   --listed: light-dark(#5b7bd6, #7f9cf0);
+  --safe-top: env(safe-area-inset-top, 0px);
 }
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
 html { scroll-padding-top: 16px; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 Geist, system-ui, sans-serif; overflow-x: clip; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 Geist, system-ui, sans-serif; overflow-x: clip; padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); }
+/* The home screen app draws the page under the status bar, whose text is white. */
+body::before { content: ""; position: fixed; inset: 0 0 auto; z-index: 30; height: var(--safe-top); background: #111214; }
 a { color: inherit; text-decoration-color: var(--acc); text-underline-offset: 3px; }
 code, pre { font-family: "Geist Mono", ui-monospace, monospace; font-size: 14px; }
 code { overflow-wrap: anywhere; }
@@ -28,7 +31,7 @@ p { max-width: 70ch; margin: 0 0 12px; }
 .band { padding: clamp(28px, 4vw, 56px) max(5vw, 16px); }
 .band.alt { background: var(--alt); }
 .wrap { max-width: 1240px; margin: 0 auto; }
-.top { background: var(--ink); color: var(--bg); }
+.top { background: var(--ink); color: var(--bg); padding-top: calc(clamp(28px, 4vw, 56px) + var(--safe-top)); }
 .top a { color: var(--bg); }
 .top code { color: light-dark(#ff8a4c, #d93f00); }
 .nav { display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: center; font-weight: 500; }
@@ -93,7 +96,9 @@ label { display: block; font-size: 14px; font-weight: 500; margin: 8px 0 4px; }
 .q header button { min-height: 36px; font-size: 13px; }
 .q pre { margin: 0; padding: 10px 14px 14px; overflow-x: auto; font-size: 13px; line-height: 1.5; }
 .notice { border-left: 4px solid var(--acc); background: var(--card); padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 12px 0; }
-.foot { font-size: 14px; color: var(--muted); }
+.foot { font-size: 14px; color: var(--muted); padding-bottom: calc(clamp(28px, 4vw, 56px) + env(safe-area-inset-bottom, 0px)); }
+#app-setting > button { margin-bottom: 4px; }
+#transfer-out { margin: 4px 0; font: 12px "Geist Mono", ui-monospace, monospace; }
 @media (max-width: 760px) {
   .nav { gap: 2px 16px; font-size: 15px; }
   .nav a { padding: 8px 0; }
@@ -130,9 +135,9 @@ label { display: block; font-size: 14px; font-weight: 500; margin: 8px 0 4px; }
 .pad { padding: 0 16px; }
 
 /* The client */
-.app { --bar-h: 60px; --col-h: 52px; --link: light-dark(#b33600, #ff8a4c); min-height: 100vh; }
+.app { --bar-h: calc(60px + var(--safe-top)); --col-h: 52px; --link: light-dark(#b33600, #ff8a4c); min-height: 100vh; }
 .app svg { width: 18px; height: 18px; fill: currentColor; flex: none; }
-.app-bar { position: sticky; top: 0; z-index: 10; min-height: var(--bar-h); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 8px max(2vw, 12px); background: var(--ink); color: var(--bg); }
+.app-bar { position: sticky; top: 0; z-index: 10; min-height: var(--bar-h); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: calc(8px + var(--safe-top)) max(2vw, 12px) 8px; background: var(--ink); color: var(--bg); }
 .app-bar button { min-height: 42px; color: var(--bg); background: transparent; border: 1px solid color-mix(in srgb, var(--bg) 30%, transparent); display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; }
 .app-bar button:hover { background: color-mix(in srgb, var(--bg) 10%, transparent); }
 .exit { font-weight: 700; }
@@ -444,17 +449,18 @@ button.ghost-btn { min-height: 0; font: 500 14px Geist, system-ui, sans-serif; l
 .qp-bool { font: 600 18px "Geist Mono", ui-monospace, monospace; }
 @media (max-width: 1100px) {
   .app-body { grid-template-columns: minmax(0, 640px); }
-  .activity { position: fixed; top: var(--bar-h); right: 0; bottom: 0; width: min(420px, 100vw); max-height: none; border-radius: 0; z-index: 20; transform: translateX(100%); visibility: hidden; transition: transform .25s ease, visibility .25s; box-shadow: -12px 0 30px -12px #0008; }
+  .activity { position: fixed; top: var(--bar-h); right: 0; bottom: 0; width: min(420px, 100vw); max-height: none; border-radius: 0; z-index: 20; transform: translateX(100%); visibility: hidden; transition: transform .25s ease, visibility .25s; box-shadow: -12px 0 30px -12px #0008; padding-right: calc(16px + env(safe-area-inset-right, 0px)); padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
   .app.show-activity .activity { transform: none; visibility: visible; }
   .act-close { display: inline-flex; }
 }
 @media (max-width: 760px) {
-  .app { --bar-h: 56px; }
-  .qpanel { width: 100vw; height: 100dvh; border-radius: 0; }
+  .app { --bar-h: calc(56px + var(--safe-top)); }
+  .qpanel { width: 100vw; height: 100dvh; border-radius: 0; border-top: var(--safe-top) solid #111214; }
+  .qp-body { padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
   .qp-head, .qp-body { padding-inline: 14px; }
   .qp-tabs { padding-inline: 8px; }
   .col-head .view-queries span { display: none; }
-  .app-bar { gap: 8px; padding: 6px 8px; }
+  .app-bar { gap: 8px; padding: calc(6px + var(--safe-top)) 8px 6px; }
   .app-title { display: none; }
   .app-bar { grid-template-columns: auto minmax(0, 1fr); }
   .meter { justify-self: end; gap: 8px !important; padding: 0 10px !important; }

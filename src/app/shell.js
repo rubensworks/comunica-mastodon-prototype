@@ -21,7 +21,7 @@ const SPARK_MS = 400;
 const MAX_ROWS = 200;
 const KEEP_VIEWS = 15;
 
-export function createApp(el, { getProxy, getSession, getMe = () => null, onExit, follows }) {
+export function createApp(el, { getProxy, getSession, getMe = () => null, onExit, onShow = () => {}, follows }) {
   el.innerHTML = `
   <header class="app-bar">
     <button type="button" class="exit" title="Back to the examples">${ICONS.exit}<span>Exit</span></button>
@@ -267,6 +267,7 @@ export function createApp(el, { getProxy, getSession, getMe = () => null, onExit
     $q('.act-view-queries').hidden = false;
     scrollTo(0, reused && fromHistory ? view.scrollY ?? 0 : 0);
     schedule();
+    onShow();
   }
 
   function navigate(kind, url, extra = {}) {

@@ -2,9 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Traversodon</title>
 <meta name="description" content="A read-only fediverse client that runs on Comunica: it reads each server's ActivityPub documents from your browser and follows links across servers.">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Traversodon">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#111214" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#ececee" media="(prefers-color-scheme: dark)">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -111,6 +120,19 @@
             <input id="proxy-url" type="url" placeholder="http://localhost:8787/proxy?url=" autocomplete="off">
             <button id="proxy-save" type="button" class="ghost">Save</button>
           </div>
+        </div>
+        <div class="setting" id="app-setting">
+          <h2>Home screen app</h2>
+          <p id="install-status" class="muted"></p>
+          <p class="muted">The app keeps its own data, apart from the browser: the accounts you follow, the profile whose home timeline you read, and settings. A link carries them over, either way.</p>
+          <button id="transfer-copy" type="button" class="ghost">Copy a link with them</button>
+          <input id="transfer-out" readonly aria-label="Link to copy" hidden>
+          <label for="transfer-input">Link from the browser or the app</label>
+          <div class="row">
+            <input id="transfer-input" placeholder="https://&hellip;#transfer=&hellip;" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <button id="transfer-import" type="button" class="ghost">Import</button>
+          </div>
+          <p id="transfer-note" class="open-note" aria-live="polite"></p>
         </div>
       </div>
     </div>

@@ -8,8 +8,27 @@ import { acctOf, accountIdOf, Q } from './app/data.js';
 import { route, routeOf as routeIn } from './app/cards.js';
 import { LOCAL } from './app/home-view.js';
 import { followList } from './core/follow-list.js';
+import { LIST_KEY } from './app/thread-view.js';
+import { launchState, launchEntries } from './core/launch-state.js';
+import { readTransfer, transferLink } from './core/transfer.js';
+import { restoreSpot, spotOnScreen } from './app/resume.js';
 
 const REPO = 'https://github.com/rubensworks/comunica-mastodon-prototype';
+const ME = 'traversodon:me';
+
+// The home screen app starts at ?launch (see public/manifest.webmanifest) and goes back to the views it showed last,
+// with Back leading through them. It also picks up where the reader was in the last one.
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const incoming = location.hash;
+const launch = launchState(localStorage, { valid: search => !!routeIn(new URLSearchParams(search)) });
+const launched = new URLSearchParams(location.search).has('launch');
+if (launched) {
+  const [start, ...views] = launchEntries(launch.stack(), location.pathname);
+  history.replaceState(start.state, '', start.url);
+  for (const v of views) history.pushState(v.state, '', v.url);
+}
+const resumeAt = launched || standalone ? launch.spot(location.search) : null;
+let restoring = !!resumeAt;
 const healthy = url => fetch(new URL('/proxy/health', url), { signal: AbortSignal.timeout(5000) }).then(r => r.ok).catch(() => false);
 
 // The client needs a proxy: Mastodon sends no CORS headers on most ActivityPub documents.
@@ -100,9 +119,9 @@ function classify(raw) {
 const follows = followList(localStorage);
 function showFollows() {
   const n = follows.size;
-  $('local-note').textContent = n
-    ? `You follow ${n} account${n === 1 ? '' : 's'} in this browser.`
-    : 'Add accounts from their profiles, whom an account follows, or a list that Mastodon exported.';
+  if (n) $('local-note').textContent = `You follow ${n} account${n === 1 ? '' : 's'} ${standalone ? 'in this app' : 'in this browser'}.`;
+  else if (standalone) $('local-note').innerHTML = 'This app keeps its own data, apart from the browser. <a href="#app-setting">Bring the accounts you follow there over with a link</a>, or add accounts from their profiles.';
+  else $('local-note').textContent = 'Add accounts from their profiles, whom an account follows, or a list that Mastodon exported.';
 }
 follows.subscribe(showFollows);
 showFollows();
@@ -117,6 +136,7 @@ const app = createApp($('app'), {
   getProxy: () => proxy,
   getSession: session,
   getMe: () => localStorage.getItem(ME),
+  onShow: () => launch.show(history.state?.depth ?? 0, location.search),
   onExit: () => {
     history.pushState(null, '', location.pathname);
     leave();
@@ -144,6 +164,7 @@ async function enter(kind, url, { push = true, fromHistory = false, extra = {} }
 }
 
 function leave() {
+  launch.exit();
   app.hide();
   $('app').hidden = true;
   $('landing').hidden = false;
@@ -158,8 +179,85 @@ addEventListener('popstate', () => {
   else if (document.body.classList.contains('in-app')) leave();
 });
 
+// Where the reader is, for the next launch: kept when scrolling stops and when the app goes to the background, where iOS
+// may end it without another event.
+let spotTimer = 0;
+function keepSpot() {
+  clearTimeout(spotTimer);
+  if (!restoring && document.body.classList.contains('in-app')) launch.scrolled(location.search, spotOnScreen());
+}
+addEventListener('scroll', () => {
+  clearTimeout(spotTimer);
+  spotTimer = setTimeout(keepSpot, 400);
+}, { passive: true });
+addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && keepSpot());
+addEventListener('pagehide', keepSpot);
+
+// The home screen app keeps storage of its own on iOS, apart from Safari's: a link carries what matters over.
+function showInstall(persisted = false) {
+  $('install-status').textContent = standalone
+    ? `This is the home screen app. It opens where you left it. ${persisted
+      ? 'Its storage is marked persistent, so the system keeps it when space runs low.'
+      : 'The system may clear its storage, for example when space runs low, so keep a copy of the link below.'}`
+    : 'On iPhone or iPad: in Safari, tap Share, then Add to Home Screen. Elsewhere: Install in the browser menu. The app opens full screen, where you left it.';
+}
+showInstall();
+if (standalone && navigator.storage?.persist) {
+  navigator.storage.persisted().then(yes => yes || navigator.storage.persist()).then(showInstall, () => {});
+}
+const transferNote = html => { $('transfer-note').innerHTML = html; };
+const carried = ({ follows: list, me }) => [list.length && `${list.length} account${list.length === 1 ? '' : 's'}`, me && `your profile ${esc(me)}`].filter(Boolean).join(' and ');
+$('transfer-copy').onclick = async () => {
+  const data = { follows: follows.entries(), me: localStorage.getItem(ME) ?? '', threadList: localStorage.getItem(LIST_KEY) };
+  if (!data.follows.length && !data.me) return transferNote('There is nothing to carry over yet: no accounts followed here, and no profile for the home timeline.');
+  const link = transferLink(location.href, data);
+  const out = $('transfer-out');
+  try {
+    await navigator.clipboard.writeText(link);
+    out.hidden = true;
+    transferNote(`Copied a link with ${carried(data)}. Paste it here in the other browser or the app.`);
+  } catch {
+    out.hidden = false;
+    out.value = link;
+    out.select();
+    transferNote(`Copy this link with ${carried(data)}, and paste it here in the other browser or the app.`);
+  }
+};
+function importTransfer(text) {
+  let data;
+  try {
+    data = readTransfer(text);
+  } catch (err) {
+    return transferNote(esc(err.message));
+  }
+  if (!data) return transferNote('That is not a link from <b>Copy a link with them</b>.');
+  const added = follows.add(data.follows).length;
+  if (data.me) {
+    localStorage.setItem(ME, data.me);
+    $('home-input').value = data.me;
+  }
+  if (data.threadList) localStorage.setItem(LIST_KEY, data.threadList);
+  $('transfer-input').value = '';
+  if (/[#&]transfer=/.test(location.hash)) history.replaceState(history.state, '', location.pathname + location.search);
+  transferNote(`Imported ${carried(data) || 'the settings'}${data.follows.length ? `: ${added} new here` : ''}.`);
+}
+$('transfer-import').onclick = () => importTransfer($('transfer-input').value);
+$('transfer-input').onkeydown = e => {
+  if (e.key === 'Enter') importTransfer($('transfer-input').value);
+};
+// A link opened in a browser asks first, since anyone can make one.
+try {
+  const offered = readTransfer(incoming);
+  if (offered) {
+    $('transfer-input').value = location.href;
+    transferNote(`This link holds ${carried(offered) || 'settings'} from another browser. Import to add them here.`);
+    if (!routeOf()) requestAnimationFrame(() => $('app-setting').scrollIntoView({ block: 'center' }));
+  }
+} catch (err) {
+  transferNote(esc(err.message));
+}
+
 // The profile whose home timeline to read, remembered on this device only.
-const ME = 'traversodon:me';
 $('home-input').value = localStorage.getItem(ME) ?? '';
 $('home-form').onsubmit = e => {
   e.preventDefault();
@@ -218,5 +316,19 @@ completeSignIn().then(r => {
   const pending = r?.pendingUrl && classify(r.pendingUrl);
   if (pending) history.replaceState({ app: true, depth: 0 }, '', route(pending.kind, pending.url));
   const target = routeOf();
-  if (target) enter(target.kind, target.url, { push: false, extra: target.extra });
-}, err => { $('auth-status').textContent = err.message; });
+  if (!target) restoring = false;
+  else {
+    enter(target.kind, target.url, { push: false, extra: target.extra }).then(() => {
+      if (resumeAt?.search === location.search && restoring) restoreSpot(resumeAt, { onStop: () => { restoring = false; } });
+      else restoring = false;
+    });
+  }
+}, err => {
+  restoring = false;
+  $('auth-status').textContent = err.message;
+});
+
+// Keeps the app shell for the home screen app (see src/sw.js), in built versions only.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
