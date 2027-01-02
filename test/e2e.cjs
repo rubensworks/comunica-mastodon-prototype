@@ -685,13 +685,21 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     assert.equal(await count(page, '.thread .status'), 3, 'the thread is complete after coming back');
     assert.match(await text(page, '.thread .status.focus'), /Bob replies to Alice/, 'the opened reply stays in focus');
 
-    // Opened at a reply, the view keeps that reply where it is on screen while a late reply lands above it.
+    // Opened at a reply, the view keeps that reply where it is on screen while a late reply lands above it, also when
+    // the placeholders below it go and leave too little page to scroll by.
     const erin = `${mock.B}/users/erin/statuses/9`;
     const listed = mock.docs[mock.ctx].first.items;
     mock.docs[erin] = { '@context': 'https://www.w3.org/ns/activitystreams', id: erin, type: 'Note', attributedTo: `${mock.B}/users/erin`, content: '<p>Erin replies to Alice first</p>', inReplyTo: mock.root, context: mock.ctx, published: '2026-12-01T09:59:00Z' };
     mock.docs[mock.ctx].first.items = [mock.root, erin, ...listed.slice(1)];
     mock.state.delays.set(erin, 2000);
-    const low = await browser.newPage({ viewport: { width: 1280, height: 420 } });
+    const low = await browser.newPage({ viewport: { width: 1280, height: 500 } });
+    await low.addInitScript(() => {
+      const look = () => {
+        if (document.querySelector('.thread-wait:not([hidden])') && !document.querySelector('.thread .status.focus')) window.e2eEarlyWait = true;
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
     await low.goto(`${APP}?post=${encodeURIComponent(mock.bob)}`);
     await low.waitForSelector('.thread .status.focus');
     await low.waitForTimeout(700);
@@ -699,6 +707,7 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     const before = await focusTop();
     await low.waitForSelector('.thread .status >> text=Erin replies to Alice first', { timeout: 15000 });
     assert.ok(await low.evaluate(() => scrollY) > 0, 'the page scrolled to the opened reply');
+    assert.ok(!(await low.evaluate(() => window.e2eEarlyWait)), 'placeholders only show below the opened reply, so it does not push them down');
     assert.ok(Math.abs(await focusTop() - before) < 1, `the opened reply did not move (${before} px, then ${await focusTop()} px)`);
     assert.deepEqual(await low.$$eval('.thread .status .content', els => els.map(e => e.textContent.split(' ')[0])), ['Root', 'Erin', 'Bob'], 'the late reply went above it');
     // Opened at a reply that its server only shows to signed requests, the view still shows it in focus, from that server's API.

@@ -65,7 +65,7 @@ export function threadView(ctx, input) {
     </div>
     <div class="new-posts" hidden><button type="button"></button></div>
     <ol class="thread" aria-label="Thread"></ol>
-    <div class="thread-wait" aria-hidden="true">${'<div class="placeholder"><div class="status-row"><span class="avatar skeleton"></span><div class="status-main"><i></i><i></i><i></i></div></div></div>'.repeat(PLACEHOLDERS)}</div>`;
+    <div class="thread-wait" aria-hidden="true" hidden>${'<div class="placeholder"><div class="status-row"><span class="avatar skeleton"></span><div class="status-main"><i></i><i></i><i></i></div></div></div>'.repeat(PLACEHOLDERS)}</div>`;
   const $q = sel => el.querySelector(sel);
   const list = $q('.thread');
   const toggle = $q('.use-list');
@@ -247,7 +247,10 @@ export function threadView(ctx, input) {
     const frozen = painted && !releasing;
     if (dueAt == null && (paintDue || walked || (rootStatus != null && rootStatus !== 200))) dueAt = performance.now();
     painted ||= dueAt != null && ![...entries.values()].some(x => !x.parsed && x.born <= dueAt);
-    $q('.thread-wait').hidden = painted;
+    // The post and the posts above it are drawn together, and the placeholders then go below them, so that nothing
+    // that shows is pushed down. They are all known once the replies are looked for.
+    const early = [...entries.values()].filter(x => x.early);
+    const earlyReady = painted || (walkStart != null && early.every(x => x.parsed));
     const shown = frozen ? [...list.children].filter(li => {
       const r = li.getBoundingClientRect();
       return r.bottom > 0 && r.top < innerHeight;
@@ -264,7 +267,7 @@ export function threadView(ctx, input) {
       if (depth <= skip) skip = Infinity;
       // Replies to a post that waits, wait with it. What is on screen stays.
       if (!nodes.has(url)) {
-        const why = depth > skip ? skipWhy : !e.parsed ? 'parsing' : !painted && !e.early ? 'first paint' : inside ? 'held' : null;
+        const why = depth > skip ? skipWhy : !e.parsed ? 'parsing' : !painted && (!e.early || !earlyReady) ? 'first paint' : inside ? 'held' : null;
         if (why) {
           if (depth <= skip) [skip, skipWhy] = [depth, why];
           if (why === 'parsing') parsing++;
@@ -298,6 +301,7 @@ export function threadView(ctx, input) {
       if (node === shown[0]) inside = true;
       if (node === shown.at(-1)) inside = false;
     }
+    $q('.thread-wait').hidden = painted || !early.some(x => nodes.has(x.p.url));
     const pill = $q('.new-posts');
     pill.hidden = !held;
     pill.firstElementChild.textContent = `Show ${held} new repl${held === 1 ? 'y' : 'ies'}`;
@@ -314,12 +318,21 @@ export function threadView(ctx, input) {
     if (scrollY <= 0) return null;
     return [...list.children].find(li => li.getBoundingClientRect().bottom > 0) ?? null;
   }
-  // Changes above the anchor, such as replies landing there or the status growing, scroll the page by as much.
+  // Changes above the anchor, such as replies landing there or the status growing, scroll the page by as much. Near
+  // the end of the page, where the placeholders just went, too little may be left below to scroll by: a space at the
+  // end of the view makes up for it, and shrinks again as far as what is below the screen allows.
+  let spacer = 0;
   function steady(change) {
     const a = anchor();
     const before = a?.getBoundingClientRect().top;
     change();
     const by = a?.isConnected ? a.getBoundingClientRect().top - before : 0;
+    const room = document.documentElement.scrollHeight - innerHeight - scrollY - by;
+    const next = Math.max(0, spacer - room);
+    if (next !== spacer) {
+      spacer = next;
+      el.style.paddingBottom = spacer ? `${spacer}px` : '';
+    }
     if (by) scrollBy(0, by);
   }
 
