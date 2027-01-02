@@ -130,3 +130,18 @@ test('reads the accounts of a list kept in the browser, and looks up handles tha
   await follows.sweep(started.followed, at('2026-12-26T00:00:00Z'));
   assert.deepEqual([follows.outbox(sam).pages, follows.outbox(pia).pages], [1, 1]);
 });
+
+test('says why a list read in part stopped', async () => {
+  const a = 'https://x.test/users/a';
+  const pages = {
+    [`${a}/following`]: { status: 200, members: ['https://x.test/users/b', 'https://x.test/users/c'], total: 30, next: `${a}/following?page=2` },
+    [`${a}/following?page=2`]: { status: 429, members: [], total: null, next: null },
+  };
+  const client = { members: async url => pages[url], statusOf: () => 429, author: async () => null };
+  const follows = createFollows(client, { memory: { get: () => ({ info: { following: `${a}/following` } }) } });
+  await follows.deepen([a]);
+  assert.equal(follows.list(a).left, 14, 'the rest of the list, at 2 per page');
+  await follows.deepen([a]);
+  const s = follows.list(a);
+  assert.deepEqual([s.members.length, s.more, s.why, s.cut, s.left], [2, false, null, 'asked for fewer requests (HTTP 429)', 0]);
+});

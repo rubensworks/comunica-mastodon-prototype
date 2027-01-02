@@ -9,7 +9,8 @@ export const KEPT = new Set([401, 403, 404, 410]);
 // A first page whose link holds a position would go stale, so only its outbox is remembered.
 export const CURSOR = /[?&](?:max_id|min_id|since_id|until|cursor|before|after)=/;
 export const why = status => (status === 401 || status === 403 ? 'only answers signed requests'
-  : status === 404 || status === 410 ? 'is gone' : status ? `answered HTTP ${status}` : 'did not answer');
+  : status === 404 || status === 410 ? 'is gone' : status === 429 ? 'asked for fewer requests (HTTP 429)'
+    : status ? `answered HTTP ${status}` : 'did not answer');
 const MAX_PAGES = 50;
 const MAX_EMPTY_PAGES = 3;
 const hostOf = url => new URL(url).host;
@@ -138,10 +139,12 @@ export function createFollows(client, { signal, memory = client.memory } = {}) {
     }));
   }
 
-  const listOf = actor => lists.get(actor) ?? lists.set(actor, { next: undefined, members: [], total: null, pages: 0, seen: new Set(), why: null }).get(actor);
+  const listOf = actor => lists.get(actor)
+    ?? lists.set(actor, { next: undefined, members: [], known: new Set(), total: null, pages: 0, seen: new Set(), why: null, cut: null }).get(actor);
 
   // The next page of whom an account follows, on Mastodon the 12 it followed most recently: resolves to the accounts
-  // new on that page. An account that hides whom it follows publishes only how many.
+  // new on that page. An account that hides whom it follows publishes only how many. `cut` says why a list that was
+  // read in part stopped, such as a server that rate-limits.
   async function nextFollows(actor) {
     const s = listOf(actor);
     if (s.next === undefined) {
@@ -157,12 +160,13 @@ export function createFollows(client, { signal, memory = client.memory } = {}) {
     s.seen.add(url);
     const r = await listGate(hostOf(url), () => client.members(url, { signal, pages: 1 }));
     if (r.status !== 200) {
-      if (!s.members.length) s.why = why(r.status);
+      s[s.members.length ? 'cut' : 'why'] = why(r.status);
       return (s.next = null);
     }
     s.total ??= r.total;
     if (r.members.length) s.pages++;
-    const fresh = r.members.filter(m => !s.members.includes(m));
+    const fresh = r.members.filter(m => !s.known.has(m));
+    for (const m of fresh) s.known.add(m);
     s.members.push(...fresh);
     s.next = r.next;
     return fresh;
@@ -173,7 +177,7 @@ export function createFollows(client, { signal, memory = client.memory } = {}) {
     const s = listOf(actor);
     if (s.next === null) return;
     await nextFollows(actor).catch(() => {
-      if (!s.members.length && !signal?.aborted) s.why = why(client.statusOf(s.next));
+      if (!signal?.aborted) s[s.members.length ? 'cut' : 'why'] = why(client.statusOf(s.next));
       s.next = null;
     });
     if (!signal?.aborted) onList(actor, s);
@@ -186,7 +190,7 @@ export function createFollows(client, { signal, memory = client.memory } = {}) {
     const more = s.next !== null;
     const perPage = s.pages ? s.members.length / s.pages : 0;
     return {
-      members: s.members, total: s.total, more, why: s.why, info: s.info,
+      members: s.members, total: s.total, more, why: s.why, cut: s.cut, info: s.info,
       hidden: s.next === null && !s.why && !s.members.length && s.total > 0,
       left: !more ? 0 : perPage && s.total > s.members.length ? Math.ceil((s.total - s.members.length) / perPage) : 1,
     };

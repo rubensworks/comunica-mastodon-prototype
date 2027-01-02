@@ -16,11 +16,11 @@ const time = iso => Date.parse(iso) || 0;
 const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 const day = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(Date.now() - t > 300 * DAY ? { year: 'numeric' } : {}) });
 
-// What the person needs to know about the accounts that could not be read, or hide whom they follow.
-function problems(entries, infoOf) {
+// What the person needs to know about the accounts that could not be read, or whose lists were read in part.
+function problems(entries, infoOf, summary = n => `${plural(n, 'account')} could not be read`) {
   if (!entries.length) return '';
   const items = entries.map(([actor, why]) => `<li>${navLink('profile', actor, esc(handle(actor, infoOf(actor))))} ${esc(why)}</li>`).join('');
-  return `<details class="discover-problems"><summary>${plural(entries.length, 'account')} could not be read</summary><ul>${items}</ul></details>`;
+  return `<details class="discover-problems"><summary>${summary(entries.length)}</summary><ul>${items}</ul></details>`;
 }
 
 // Whose follows a view reads: a profile's, or, without one, the accounts followed in this browser.
@@ -181,6 +181,7 @@ export function discoverView(ctx, input) {
     const read = states.filter(([, s]) => s.members.length);
     const hidden = states.filter(([, s]) => s.hidden);
     const failed = states.filter(([, s]) => s.why);
+    const cut = states.filter(([, s]) => s.cut);
     const edges = read.reduce((n, [, s]) => n + s.members.length, 0);
     const total = read.reduce((n, [, s]) => n + (s.total ?? s.members.length), 0);
     const via = r => {
@@ -199,7 +200,8 @@ export function discoverView(ctx, input) {
       unread ? `${plural(unread, 'suggestion')} left out as ${unread === 1 ? 'its server' : 'their servers'} could not be read.` : '',
       !shown.length ? 'No account to suggest yet.' : '',
     ].filter(Boolean).join(' ');
-    p.querySelector('.part-status').innerHTML = `${notes}${problems(failed.map(([a, s]) => [a, s.why]), infoOf)}`;
+    const stopped = cut.map(([a, s]) => [a, `${s.cut}, after ${s.members.length.toLocaleString()}${s.total ? ` of ${s.total.toLocaleString()}` : ''}`]);
+    p.querySelector('.part-status').innerHTML = `${notes}${problems(stopped, infoOf, n => `${plural(n, 'list')} stopped before the end`)}${problems(failed.map(([a, s]) => [a, s.why]), infoOf)}`;
     const more = states.filter(([, s]) => s.more).length;
     const left = states.reduce((n, [, s]) => n + s.left, 0);
     const deeper = p.querySelector('.deeper');
@@ -211,7 +213,7 @@ export function discoverView(ctx, input) {
     whole.disabled = false;
     whole.textContent = `Whole lists (about ${plural(left, 'request')})`;
     p.querySelector('.part-how').textContent = !more
-      ? `From the whole lists of the ${plural(read.length, 'account')} that share them, ranked by how many of them follow an account. Accounts that opted out of discovery are left out.`
+      ? `From the whole lists of the ${plural(read.length, 'account')} that share them${cut.length ? ', as far as their servers answered' : ''}, ranked by how many of them follow an account. Accounts that opted out of discovery are left out.`
       : 'From the most recent follows of each account, which shows whom they followed lately. Whom most of them follow can be quite different: reading their whole lists finds that, at a higher cost. Accounts that opted out of discovery are left out.';
   }
 
