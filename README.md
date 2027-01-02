@@ -72,7 +72,7 @@ The list costs two to four times fewer requests. Times vary a lot between runs a
 
 ## Static profiles
 
-A profile can be plain files: an actor document, an outbox and post documents, on any static web server. Traversodon reads them like any other server, including a post whose `inReplyTo` points into a thread elsewhere: opening it climbs into that thread and reads the rest from the other servers. Tested with Python's built-in file server, which serves the files as `application/json`. The end-to-end test also reads a home timeline from a static profile in `test/fixtures/static-site`, built with a generator that also writes the WebFinger files and nginx configuration.
+A profile can be plain files: an actor document, an outbox and post documents, on any static web server. Traversodon reads them like any other server, including a post whose `inReplyTo` points into a thread elsewhere: opening it climbs into that thread and reads the rest from the other servers. Tested with Python's built-in file server, which serves the files as `application/json`. The end-to-end test also reads a home timeline from a static profile in `test/fixtures/static-site`, built with [Hermit Crab](https://github.com/rubensworks/hermit-crab.js), which turns Markdown posts into these documents and also writes the WebFinger files and nginx configuration.
 
 What a static host cannot do, because all of it needs something that receives requests:
 
