@@ -3,6 +3,7 @@ import { QueryEngine } from '@comunica/query-sparql';
 import { createFetcher, QUERY_CONTEXT, AP_ACCEPT, oneAtATimePerSource } from '../core/fetcher.js';
 import { walkThread } from '../core/reach.js';
 import { serverGate } from '../core/server-gate.js';
+import { accountMemory, keptInfo } from '../core/account-memory.js';
 
 const PREFIX = `PREFIX as: <https://www.w3.org/ns/activitystreams#>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
@@ -119,7 +120,16 @@ export function accountIdOf(input) {
   }
 }
 
-export function createClient({ proxy, onRequest = () => {}, onQuery = () => () => {} }) {
+const browserStorage = () => {
+  try {
+    return globalThis.document ? globalThis.localStorage : null;
+  } catch {
+    return null;
+  }
+};
+
+// memory: what is known about accounts, kept for a day and shared by every view.
+export function createClient({ proxy, onRequest = () => {}, onQuery = () => () => {}, memory = accountMemory(browserStorage()) }) {
   const fetcher = createFetcher({ proxy, cache: true, onRequest, perHost: 2, maxActive: 8 });
   const engine = new QueryEngine();
   const serial = oneAtATimePerSource();
@@ -382,18 +392,27 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     return n ? { ...n, status: 200 } : { url, status: statusOf(url) };
   }
 
-  // Display name, avatar and outbox of an actor, by default only when nothing more urgent is waiting.
+  // Display name, avatar and outbox of an actor, by default only when nothing more urgent is waiting. What an earlier
+  // visit learned is kept for a day.
   // When its server refuses the actor document, or the URL holds only an account id, the server's Mastodon API gives them.
   function author(url, { priority = 'low', tag = 'author' } = {}) {
+    const kept = memory.get(url)?.info;
+    if (kept && !authors.has(url)) authors.set(url, Promise.resolve(kept));
     if (!authors.has(url)) {
       authors.set(url, (async () => {
         const got = await actorGate(new URL(url).host, async () => {
           const rows = await select('Read author', Q.actor, url, { tag, priority }).catch(() => []);
           return { rows, status: rows.length ? 200 : statusOf(url) };
         });
-        if (!got.rows?.length) return got.status === 401 || got.status === 403 || accountIdOf(url) ? refusedAuthor(url) : null;
-        const info = fromRows(got.rows);
-        info.handle = (await claimedHandle(info.actor, info.webfinger)) ?? undefined;
+        let info;
+        if (got.rows?.length) {
+          info = fromRows(got.rows);
+          info.handle = (await claimedHandle(info.actor, info.webfinger)) ?? undefined;
+        } else {
+          info = got.status === 401 || got.status === 403 || accountIdOf(url) ? await refusedAuthor(url) : null;
+        }
+        // Only what was found: a server that failed may answer on the next visit.
+        if (info && !memory.get(url)) memory.set(url, { info: keptInfo(info) });
         return info;
       })().catch(() => null));
     }
@@ -482,5 +501,5 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
 
   const thread = (url, opts) => walkThread(url, { ...opts, fetcher, onQuery });
 
-  return { fetcher, statusOf, routeOf, profile, note, notesIn, author, refusedAuthor, members, outbox, page, reread, thread, api, replyCount, reactions, activityActor, replyTotal };
+  return { fetcher, memory, statusOf, routeOf, profile, note, notesIn, author, refusedAuthor, members, outbox, page, reread, thread, api, replyCount, reactions, activityActor, replyTotal };
 }

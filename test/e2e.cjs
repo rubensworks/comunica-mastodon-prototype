@@ -323,7 +323,8 @@ async function loadHome(page, posts) {
     await still.waitForTimeout(400);
     const firstTop = await rootTop();
     await still.waitForSelector('.reach-run:enabled', { timeout: 60000 });
-    assert.equal(await rootTop(), firstTop, 'the root did not move');
+    // Within a pixel: the root may still end its entry animation when first measured.
+    assert.ok(Math.abs(await rootTop() - firstTop) < 1, `the root did not move (${firstTop} px, then ${await rootTop()} px)`);
     assert.deepEqual((await still.evaluate(() => window.e2eDrawn)).filter(([bob]) => bob), [[true, true]], 'Bob\u2019s reply came with its picture');
     mock.state.delays.delete(mock.bob);
     mock.docs[mock.bob] = bobDoc;
@@ -366,6 +367,13 @@ async function loadHome(page, posts) {
     assert.ok(actorsAsked.includes('alice') && !actorsAsked.includes('bob') && !actorsAsked.includes('carol'), `only Alice, near the screen (${actorsAsked})`);
     await near.evaluate(() => scrollTo(0, document.body.scrollHeight));
     await near.waitForFunction(() => [...document.querySelectorAll('.thread .status .name')].map(e => e.textContent).join() === 'Alice,Bob,Carol', null, { timeout: 15000 });
+    // They are kept for a day, so coming back reads none of them again.
+    actorsAsked.length = 0;
+    await near.reload();
+    await near.waitForSelector('.reach-run:enabled', { timeout: 60000 });
+    await near.evaluate(() => scrollTo(0, document.body.scrollHeight));
+    await near.waitForFunction(() => [...document.querySelectorAll('.thread .status .name')].map(e => e.textContent).join() === 'Alice,Bob,Carol', null, { timeout: 15000 });
+    assert.deepEqual(actorsAsked, [], 'no author is read again');
     await near.close();
 
     // Without the list, Comunica follows the reply links from the start.

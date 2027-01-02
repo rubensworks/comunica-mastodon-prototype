@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createClient } from '../src/app/data.js';
+import { accountMemory, keptInfo } from '../src/core/account-memory.js';
 import { startMockFediverse } from './mock-fediverse.mjs';
 
 // Documents keyed by URL, made once the server knows its origin.
@@ -61,6 +62,22 @@ test('reads refused actors whose URL holds only an account id through the API, b
   assert.deepEqual(pg.items.map(i => pg.notes.get(i.object)?.content), ['<p>Ivy posts from an actor URL without a username</p>']);
   assert.equal(await c.refusedAuthor(`${mock.C}/ap/users/43`), null, 'an API account with another URI is not this actor');
   assert.equal(await c.author(`${mock.C}/ap/users/43`, { priority: 'normal' }), null);
+});
+
+test('remembers the authors it found for a day, also for the next visit', async t => {
+  const mock = await startMockFediverse();
+  t.after(mock.close);
+  const data = new Map();
+  const storage = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+  const first = createClient({ proxy: null, memory: accountMemory(storage) });
+  const bob = await first.author(`${mock.B}/users/bob`, { priority: 'normal' });
+  assert.equal(bob.name, 'Bob');
+  assert.equal(await first.author(`${mock.B}/users/nobody`, { priority: 'normal' }), null);
+  first.memory.flush();
+  const next = createClient({ proxy: null, memory: accountMemory(storage) });
+  assert.deepEqual(await next.author(`${mock.B}/users/bob`), keptInfo(bob));
+  assert.equal(await next.author(`${mock.B}/users/nobody`, { priority: 'normal' }), null);
+  assert.deepEqual(next.fetcher.log.map(e => new URL(e.url).pathname), ['/users/nobody'], 'only the author that was not found is asked again');
 });
 
 test('reads paged following lists, linked or embedded, and hidden ones', async t => {

@@ -178,9 +178,13 @@ export function createApp(el, { getProxy, getSession, onExit }) {
     }
   }
 
+  // Batched writes of what is known about accounts must not be lost when the page goes.
+  addEventListener('pagehide', () => client?.memory.flush());
+
   function ensureClient() {
     const proxy = getProxy();
     if (!client || clientProxy !== proxy) {
+      client?.memory.flush();
       client = createClient({ proxy, onRequest, onQuery });
       clientProxy = proxy;
       for (const v of views.values()) v.dispose();

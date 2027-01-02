@@ -2,7 +2,7 @@
 import { esc } from '../ui.js';
 import { createTimeline } from '../core/timeline.js';
 import { serverGate } from '../core/server-gate.js';
-import { accountMemory, keptInfo } from '../core/account-memory.js';
+import { keptInfo } from '../core/account-memory.js';
 import { createPoller } from '../core/refresh.js';
 import { handle, navLink } from './cards.js';
 import { outboxItem } from './outbox-item.js';
@@ -62,11 +62,7 @@ export function homeView(ctx, input) {
   let painting = null;
   const loads = new WeakMap();
   const firsts = new Map();
-  let storage = null;
-  try {
-    storage = globalThis.localStorage;
-  } catch {}
-  const memory = accountMemory(storage);
+  const memory = ctx.client.memory;
 
   ctx.setTitle('Home');
 
