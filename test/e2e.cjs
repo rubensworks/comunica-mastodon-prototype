@@ -287,7 +287,8 @@ async function loadHome(page, posts) {
     const still = await newPage();
     const bobDoc = mock.docs[mock.bob];
     mock.docs[mock.bob] = { ...bobDoc, attachment: [{ type: 'Document', mediaType: 'image/png', url: `${mock.B}/media/bob.png`, name: 'A picture', width: 400, height: 300 }] };
-    mock.state.delays.set(mock.bob, 1500);
+    // Each delay applies twice, as the browser is refused Bob's post and the proxy asks again.
+    mock.state.delays.set(mock.bob, 1000);
     await still.addInitScript(() => {
       window.e2eDrawn = [];
       new MutationObserver(records => {
@@ -306,6 +307,30 @@ async function loadHome(page, posts) {
     mock.state.delays.delete(mock.bob);
     mock.docs[mock.bob] = bobDoc;
     await still.close();
+
+    // Placeholders show under the root until the thread has loaded, or until 3 s after the first reply. A slow server
+    // does not hold the thread up, and its late reply, which would land between replies on screen, waits behind a button.
+    const slow = await newPage();
+    mock.state.delays.set(mock.bob, 3500);
+    await slow.goto(`${APP}?post=${encodeURIComponent(mock.root)}`);
+    await slow.waitForSelector('.thread .status');
+    assert.ok(await slow.isVisible('.thread-wait .placeholder'), 'placeholders under the root');
+    await slow.waitForSelector('.thread .status.missing', { timeout: 10000 });
+    assert.ok(await slow.isHidden('.thread-wait'), 'the placeholders go at the first paint');
+    await slow.waitForSelector('.reach-run:enabled', { timeout: 10000 });
+    const urls = () => slow.$$eval('.thread .status', els => els.map(e => e.dataset.url));
+    assert.deepEqual(await urls(), [mock.root, mock.carol], 'the thread no longer waits for Bob\u2019s server');
+    assert.match(await text(slow, '.walk-stats'), /1 is still on the way from slow servers/);
+    await slow.waitForSelector('.new-posts:not([hidden]) button', { timeout: 10000 });
+    assert.equal(await text(slow, '.new-posts button'), 'Show 1 new reply');
+    assert.deepEqual(await urls(), [mock.root, mock.carol], 'Bob would land between cards on screen');
+    assert.doesNotMatch(await text(slow, '.walk-stats'), /still on the way/);
+    await slow.click('.new-posts button');
+    await slow.waitForFunction(() => document.querySelectorAll('.thread .status').length === 3);
+    assert.deepEqual(await urls(), [mock.root, mock.bob, mock.carol]);
+    assert.ok(await slow.isHidden('.new-posts button'));
+    mock.state.delays.delete(mock.bob);
+    await slow.close();
 
     // Without the list, Comunica follows the reply links from the start.
     await page.uncheck('.use-list');

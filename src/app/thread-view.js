@@ -10,6 +10,10 @@ const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matche
 // A post is drawn once its own document is parsed, with its media and content warning, so that it does not grow later.
 // A slow parse holds it back this long at most.
 const PARSE_WAIT = 2000;
+// Replies are drawn together once the thread has loaded, or this long after the first of them arrived. Until then the
+// post, the posts above it and placeholders show.
+const FIRST_PAINT_WAIT = 3000;
+const PLACEHOLDERS = 3;
 const LIST_KEY = 'xray:thread-list';
 const useList = () => localStorage.getItem(LIST_KEY) !== 'off';
 const refusal = status => (status === 401 || status === 403 ? `refuses unsigned requests (HTTP ${status})`
@@ -58,7 +62,9 @@ export function threadView(ctx, input) {
       <label class="list-setting"><input type="checkbox" class="use-list"> Start from the server\u2019s own thread list when it has one <span>Off: Comunica always follows the reply links itself.</span></label>
       <div class="reach-box">${REACH_CTA}</div>
     </div>
-    <ol class="thread" aria-label="Thread"></ol>`;
+    <div class="new-posts" hidden><button type="button"></button></div>
+    <ol class="thread" aria-label="Thread"></ol>
+    <div class="thread-wait" aria-hidden="true">${'<div class="placeholder"><div class="status-row"><span class="avatar skeleton"></span><div class="status-main"><i></i><i></i><i></i></div></div></div>'.repeat(PLACEHOLDERS)}</div>`;
   const $q = sel => el.querySelector(sel);
   const list = $q('.thread');
   const toggle = $q('.use-list');
@@ -85,9 +91,14 @@ export function threadView(ctx, input) {
   let thread = null;
   let frame = 0;
   let dirty = false;
+  let firstReply = false;
   let scrolledToFocus = false;
   let ready = false;
-  let holding = 0;
+  let parsing = 0;
+  let painted = false;
+  let paintDue = false;
+  let dueAt = null;
+  let releasing = false;
   // The view keeps the opened post where it is on screen until the reader scrolls.
   let following = true;
   for (const type of ['wheel', 'touchstart', 'keydown', 'mousedown']) addEventListener(type, () => { following = false; }, { passive: true, signal: ac.signal });
@@ -105,7 +116,18 @@ export function threadView(ctx, input) {
   ctx.setTitle('Thread');
 
   function upsert(p) {
-    const e = entries.get(p.url) ?? entries.set(p.url, { p, note: null, info: null, asked: false, parsed: false }).get(p.url);
+    let e = entries.get(p.url);
+    if (!e) {
+      // The post, the posts above it and the root come before the replies, and are drawn without waiting for them.
+      e = entries.set(p.url, { p, note: null, info: null, asked: false, parsed: false, early: walkStart == null, born: performance.now() }).get(p.url);
+      if (!e.early && !firstReply) {
+        firstReply = true;
+        setTimeout(() => {
+          paintDue = true;
+          schedule(true);
+        }, FIRST_PAINT_WAIT);
+      }
+    }
     e.p = p;
     if (!e.asked) {
       e.asked = true;
@@ -169,6 +191,12 @@ export function threadView(ctx, input) {
     const times = arrivals();
     const n = times.length;
     const stats = $q('.walk-stats');
+    // Requests to slow servers that the thread no longer waited for.
+    const open = walkEnd == null ? 0 : ctx.client.fetcher.busy(mode === 'list' ? 'listed' : 'walk').active.length;
+    if (open) setTimeout(schedule, 1000);
+    const late = !open ? '' : mode === 'list'
+      ? ` ${open} ${open === 1 ? 'is' : 'are'} still on the way from slow servers.`
+      : ` ${open} request${open === 1 ? ' is' : 's are'} still waiting for slow servers; what they bring is added.`;
     if (rootStatus != null && rootStatus !== 200) {
       stats.innerHTML = `The post\u2019s server answered HTTP ${esc(rootStatus)} to an unsigned request, so Comunica can\u2019t read this thread anonymously.${result ? '' : ' The reachability check can still ask the servers\u2019 APIs.'}`;
     } else if (walkStart == null) {
@@ -181,7 +209,7 @@ export function threadView(ctx, input) {
       const first = n ? `, the first after <b>${sec(times[0])}</b>` : '';
       stats.innerHTML = walkEnd == null
         ? `<span class="clock">${sec(elapsed())}</span> Comunica read ${esc(rootHost())}\u2019s own thread list and is now reading each reply from its own server: <b>${n}</b> so far${first}.`
-        : `${esc(rootHost())}\u2019s thread list named <b>${listed?.count ?? read + refused}</b> repl${listed?.count === 1 ? 'y' : 'ies'} (${listed?.requests ?? '?'} request${listed?.requests === 1 ? '' : 's'}). Comunica read <b>${read}</b> of them from their own servers${first}${n > 1 ? `, all within <b>${sec(times[n - 1])}</b>` : ''}.${refused ? ` ${refused === 1 ? '1 is on a server that refuses unsigned requests or no longer has it' : `${refused} are on servers that refuse unsigned requests or no longer have them`}.` : ''} Replies that never reached ${esc(rootHost())} are not in its list${unlisted ? ', like the post you opened' : ''}; switch the setting off to follow the reply links instead.`;
+        : `${esc(rootHost())}\u2019s thread list named <b>${listed?.count ?? read + refused}</b> repl${listed?.count === 1 ? 'y' : 'ies'} (${listed?.requests ?? '?'} request${listed?.requests === 1 ? '' : 's'}). Comunica read <b>${read}</b> of them from their own servers${first}${n > 1 ? `, all within <b>${sec(times[n - 1])}</b>` : ''}.${late}${refused ? ` ${refused === 1 ? '1 is on a server that refuses unsigned requests or no longer has it' : `${refused} are on servers that refuse unsigned requests or no longer have them`}.` : ''} Replies that never reached ${esc(rootHost())} are not in its list${unlisted ? ', like the post you opened' : ''}; switch the setting off to follow the reply links instead.`;
     } else if (walkEnd == null) {
       stats.innerHTML = `<span class="clock">${sec(elapsed())}</span> ${useList() && !hasList ? `${esc(rootHost())} keeps no thread list, so ` : ''}Comunica is following reply links across servers: <b>${n}</b> repl${n === 1 ? 'y' : 'ies'} so far${n ? `, the first after <b>${sec(times[0])}</b>` : ''}.`;
     } else if (!n && !hasList && !hasReplies) {
@@ -189,31 +217,52 @@ export function threadView(ctx, input) {
     } else {
       const half = n ? times[Math.ceil(n / 2) - 1] : 0;
       stats.innerHTML = (useList() && !hasList ? `${esc(rootHost())} keeps no thread list, so Comunica followed the reply links. ` : '') + (n
-        ? `Comunica found <b>${n}</b> repl${n === 1 ? 'y' : 'ies'} by following links. The first arrived after <b>${sec(times[0])}</b>${n > 2 ? `, half of them within <b>${sec(half)}</b>` : ''}, and following every link took <b>${sec(walkEnd)}</b>. A client that waits for the whole traversal would have shown nothing for ${sec(walkEnd)}.`
-        : `Comunica found no replies by following links (${sec(walkEnd)}).`);
+        ? `Comunica found <b>${n}</b> repl${n === 1 ? 'y' : 'ies'} by following links. The first arrived after <b>${sec(times[0])}</b>${n > 2 ? `, half of them within <b>${sec(half)}</b>` : ''}, and ${thread?.strategies.walk?.early ? `after <b>${sec(walkEnd)}</b> only slow servers were left, so the thread stopped waiting for them.` : `following every link took <b>${sec(walkEnd)}</b>. A client that waits for the whole traversal would have shown nothing for ${sec(walkEnd)}.`}${late}`
+        : `Comunica found no replies by following links (${sec(walkEnd)}).${late}`);
     }
     const track = $q('.arrivals');
     track.hidden = rootStatus != null && rootStatus !== 200;
     if (walkStart != null) {
-      const span = Math.max(elapsed(), 1000);
+      const span = Math.max(elapsed(), times.at(-1) ?? 0, 1000);
       $q('.track').innerHTML = `${times.map(t => `<i style="left:${(100 * t) / span}%"></i>`).join('')}${walkEnd == null ? '' : '<b style="left:100%"></b>'}`;
       $q('.axis-end').textContent = walkEnd == null ? sec(span) : `done ${sec(walkEnd)}`;
     }
-    el.classList.toggle('live', walkStart != null && walkEnd == null);
+    const live = walkStart != null && walkEnd == null;
+    el.classList.toggle('live', live);
+    el.style.setProperty('--stuck', live ? `${$q('.walk-panel').offsetHeight}px` : '0px');
   }
 
+  // Once painted, a reply that would land between cards on screen waits behind the new replies button, so that nothing
+  // on screen moves. Above the screen, the steady anchor makes room; below it, replies go in place.
   function paintPosts() {
+    // The first paint holds nothing back, and draws every reply found until it was due, once parsed.
+    const frozen = painted && !releasing;
+    if (dueAt == null && (paintDue || walked || (rootStatus != null && rootStatus !== 200))) dueAt = performance.now();
+    painted ||= dueAt != null && ![...entries.values()].some(x => !x.parsed && x.born <= dueAt);
+    $q('.thread-wait').hidden = painted;
+    const shown = frozen ? [...list.children].filter(li => {
+      const r = li.getBoundingClientRect();
+      return r.bottom > 0 && r.top < innerHeight;
+    }) : [];
+    releasing = false;
+    let inside = false;
     let i = 0;
     let skip = Infinity;
-    holding = 0;
+    let skipWhy = null;
+    let held = 0;
+    parsing = 0;
     for (const [e, depth, replies, reached] of threadOrder(entries, root, found)) {
       const url = e.p.url;
       if (depth <= skip) skip = Infinity;
-      // Replies to a post that is held back wait with it. What is on screen stays.
-      if (!nodes.has(url) && (depth > skip || !e.parsed)) {
-        skip = Math.min(skip, depth);
-        holding++;
-        continue;
+      // Replies to a post that waits, wait with it. What is on screen stays.
+      if (!nodes.has(url)) {
+        const why = depth > skip ? skipWhy : !e.parsed ? 'parsing' : !painted && !e.early ? 'first paint' : inside ? 'held' : null;
+        if (why) {
+          if (depth <= skip) [skip, skipWhy] = [depth, why];
+          if (why === 'parsing') parsing++;
+          if (why === 'held') held++;
+          continue;
+        }
       }
       let node = nodes.get(url);
       if (!node) {
@@ -234,7 +283,12 @@ export function threadView(ctx, input) {
       }
       if (list.children[i] !== node) list.insertBefore(node, list.children[i] ?? null);
       i++;
+      if (node === shown[0]) inside = true;
+      if (node === shown.at(-1)) inside = false;
     }
+    const pill = $q('.new-posts');
+    pill.hidden = !held;
+    pill.firstElementChild.textContent = `Show ${held} new repl${held === 1 ? 'y' : 'ies'}`;
     if (!scrolledToFocus && focus && focus !== root && nodes.get(focus)?.isConnected && scrollY < 80) {
       scrolledToFocus = true;
       nodes.get(focus).scrollIntoView({ block: 'center' });
@@ -267,7 +321,7 @@ export function threadView(ctx, input) {
       }
     });
     // The thread has loaded once every post in it is drawn.
-    if (thread && !holding && !ready) {
+    if (thread && !parsing && !ready) {
       ready = true;
       const btn = $q('.reach-run');
       btn.disabled = false;
@@ -292,6 +346,7 @@ export function threadView(ctx, input) {
       });
       result = { ...assembled, homeSession: ctx.session };
       for (const p of result.posts) upsert(p);
+      releasing = true;
       showSummary();
     } catch (err) {
       if (!ac.signal.aborted) $q('.reach-box').innerHTML = `<div class="notice"><p>The reachability check failed: ${esc(err.message)}</p></div>`;
@@ -322,6 +377,11 @@ export function threadView(ctx, input) {
       showSummary();
     };
   }
+
+  $q('.new-posts button').onclick = () => {
+    releasing = true;
+    schedule(true);
+  };
 
   ctx.client.thread(input, {
     signal: ac.signal,

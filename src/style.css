@@ -326,6 +326,8 @@ label { display: block; font-size: 14px; font-weight: 500; margin: 8px 0 4px; }
 .new-posts { position: sticky; top: calc(var(--bar-h) + var(--col-h) + 29px); z-index: 4; height: 0; display: flex; justify-content: center; align-items: center; }
 .new-posts[hidden] { display: none; }
 .new-posts button { min-height: 38px; border-radius: 19px; box-shadow: 0 4px 14px #0004; }
+.thread-view .new-posts { top: calc(var(--bar-h) + var(--col-h) + var(--stuck, 0px) + 29px); }
+.thread-wait[hidden] { display: none; }
 
 @media (max-width: 1100px) {
   .app-body { grid-template-columns: minmax(0, 640px); }

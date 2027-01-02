@@ -17,7 +17,7 @@ What each view reads, all with Comunica through one shared cache:
 | Profile | The actor, its `outbox`, `followers` and `following` collections | Comunica queries; profile fields are `schema:PropertyValue` |
 | Posts | Outbox pages: `Create` activities embed the post, `Announce` (boost) activities only name it | One query per page, plus one query per boosted post on its own server once its card nears the screen |
 | Home | The profile's `following` collection, then each followed actor, its outbox and outbox pages | One query per document; the outboxes are merged in the client |
-| Thread | The post and its ancestors, then the root server's thread list if it has one, otherwise every `replies` collection across servers | Comunica for the list and for each listed post on its own server; Comunica link traversal otherwise. Streamed: each reply shows as soon as its document arrives, with the time it took |
+| Thread | The post and its ancestors, then the root server's thread list if it has one, otherwise every `replies` collection across servers | Comunica for the list and for each listed post on its own server; Comunica link traversal otherwise. Replies show together once the thread has loaded, or 3 s after the first one arrived, each with the time it took. Later ones that would land between replies on screen wait behind a button, and the thread stops waiting for servers that take more than 5 s |
 
 The bar at the top shows what Comunica is doing: requests made, requests in flight, servers contacted, requests per second and a short history. Clicking it opens **Under the hood**, with each Comunica query (and its SPARQL), how often it ran and how many results it gave, plus the latest requests with their status and timing. On wide screens that panel stays open beside the column.
 
@@ -97,7 +97,7 @@ After a thread has loaded, **Check reachability** compares four views of it:
 | View | How | Engine |
 | --- | --- | --- |
 | Home server's list | The thread's `context` collection ([FEP-7888](https://w3id.org/fep/7888), [FEP-f228](https://w3id.org/fep/f228)) on the root's server | Comunica |
-| Reply walk | `<root> (as:replies\|as:first\|as:next\|as:items)+ ?node` across all servers, streamed: each reply shows as soon as its document arrives | Comunica link traversal |
+| Reply walk | `<root> (as:replies\|as:first\|as:next\|as:items)+ ?node` across all servers, streamed: Comunica reports each reply as soon as its document arrives | Comunica link traversal |
 | Origin API | Mastodon's `/api/v1/statuses/:id/context`, plain JSON | `fetch` |
 | Your server | Optional: what your own server knows after signing in | `fetch` |
 
