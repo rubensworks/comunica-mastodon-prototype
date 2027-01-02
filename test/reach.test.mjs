@@ -95,6 +95,32 @@ test('starts from the server\u2019s thread list when asked, and walks only for t
   assert.equal(r.strategies.context.requests, 1, 'the list is not read twice');
 });
 
+test('does not wait for a slow server, whose replies still arrive later', async t => {
+  const m = await startMockFediverse();
+  t.after(() => m.close());
+  m.state.delays.set(m.bob, 1500);
+  const replies = [];
+  const t0 = Date.now();
+  const listed = await walkThread(m.root, { timeoutMs: 5000, useContext: true, slowMs: 300, onReply: p => replies.push(p.url) });
+  assert.ok(Date.now() - t0 < 1400, 'the list is done before Bob\u2019s server answers');
+  assert.deepEqual([listed.strategies.listed.count, listed.strategies.listed.unreadable, listed.strategies.listed.slow], [0, 1, 1]);
+  assert.deepEqual(replies, [m.carol]);
+  await new Promise(r => setTimeout(r, 1500));
+  assert.deepEqual(replies, [m.carol, m.bob], 'Bob arrives once his server answers');
+  assert.equal(listed.posts.get(m.bob).readable, true);
+
+  m.state.delays.delete(m.bob);
+  m.state.delays.set(`${m.bob}/replies?page=2`, 1500);
+  const walked = [];
+  const t1 = Date.now();
+  const walk = await walkThread(m.root, { timeoutMs: 5000, slowMs: 300, onReply: p => walked.push(p.url) });
+  assert.ok(Date.now() - t1 < 1400, 'the walk is done before the page with Bob\u2019s replies arrives');
+  assert.equal(walk.strategies.walk.early, true);
+  assert.equal(walked.includes(m.dan), false);
+  await new Promise(r => setTimeout(r, 1500));
+  assert.ok(walked.includes(m.dan), 'Dan arrives with it');
+});
+
 test('counts the opened reply and its ancestors as read when starting from the thread list', async t => {
   const m = await startMockFediverse();
   t.after(() => m.close());

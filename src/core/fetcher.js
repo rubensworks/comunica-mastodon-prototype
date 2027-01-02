@@ -85,6 +85,7 @@ export function createFetcher({
   const queue = [];
   const hostActive = new Map();
   const store = new Map();
+  const running = new Set();
   let active = 0;
   signal?.addEventListener('abort', () => {
     for (const job of [...queue]) job.cancel(signal.reason);
@@ -97,9 +98,12 @@ export function createFetcher({
         if (job.low !== low || (hostActive.get(job.host) ?? 0) >= perHost) continue;
         queue.splice(i--, 1);
         active++;
+        job.since = Date.now();
+        running.add(job);
         hostActive.set(job.host, (hostActive.get(job.host) ?? 0) + 1);
         job.run().finally(() => {
           active--;
+          running.delete(job);
           hostActive.set(job.host, hostActive.get(job.host) - 1);
           pump();
         });
@@ -110,7 +114,7 @@ export function createFetcher({
   // One network request, shared by every caller that asks for the same document while it is pending.
   function createJob({ url, host, tag, init, headers, direct, low, key }) {
     const controller = new AbortController();
-    const job = { host, low, waiters: 0 };
+    const job = { url, host, tag, low, waiters: 0 };
     job.result = new Promise((resolve, reject) => {
       job.cancel = reason => {
         const i = queue.indexOf(job);
@@ -229,7 +233,13 @@ export function createFetcher({
   // The answer this cache holds for a document, however old, without asking the server.
   const stored = (url, accept = AP_ACCEPT) => store.get(keyOf(url, accept, false))?.job.result.catch(() => null) ?? Promise.resolve(null);
 
-  return { forTag, stored, log, pending: () => ({ active, queued: queue.length }) };
+  // The requests a tag still waits for: how many are queued, and since when each running one has been on its way.
+  const busy = tag => ({
+    queued: queue.filter(job => job.tag === tag).length,
+    active: [...running].filter(job => job.tag === tag).map(job => ({ url: job.url, since: job.since })),
+  });
+
+  return { forTag, stored, log, busy, pending: () => ({ active, queued: queue.length }) };
 }
 
 const NO_BODY = new Set([101, 204, 205, 304]);

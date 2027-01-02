@@ -68,6 +68,28 @@ test('a request nobody waits for any more is cancelled', async () => {
   assert.deepEqual(f.pending(), { active: 0, queued: 0 });
 });
 
+test('tells which requests of a tag are queued and since when the others run', async () => {
+  const net = fakeNetwork();
+  const f = createFetcher({ fetch: net.fetch, perHost: 1 });
+  const before = Date.now();
+  const running = f.forTag('x')('https://a.example/5');
+  const queued = f.forTag('x')('https://a.example/6');
+  f.forTag('y')('https://b.example/7');
+  await new Promise(r => setTimeout(r));
+  const { queued: waiting, active } = f.busy('x');
+  assert.equal(waiting, 1);
+  assert.deepEqual(active.map(r => r.url), ['https://a.example/5']);
+  assert.ok(active[0].since >= before && active[0].since <= Date.now());
+  net.open('https://a.example/5');
+  await running;
+  await new Promise(r => setTimeout(r));
+  net.open('https://a.example/6');
+  await queued;
+  assert.deepEqual(f.busy('x'), { queued: 0, active: [] });
+  assert.equal(f.busy('y').active.length, 1);
+  net.open('https://b.example/7');
+});
+
 test('low priority requests wait for the others', async () => {
   const net = fakeNetwork();
   const f = createFetcher({ fetch: net.fetch, maxActive: 1 });

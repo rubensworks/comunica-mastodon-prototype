@@ -71,7 +71,7 @@ export async function walkThread(input, opts = {}) {
   const {
     proxy = '', fetch, perHost, maxActive, timeoutMs, userAgent,
     home = null, onRequest = () => {}, onPhase = () => {}, onRoot = () => {}, onPost = () => {}, onReply = () => {}, maxWalkMs = 120000,
-    useContext = false, signal,
+    useContext = false, signal, slowMs = 5000,
   } = opts;
   const fetcher = opts.fetcher ?? createFetcher({ fetch, proxy, perHost, maxActive, timeoutMs, userAgent, onRequest, signal });
   let enter = name => {
@@ -90,6 +90,22 @@ export async function walkThread(input, opts = {}) {
       done(rows.length);
     }
   };
+  // Settles with the work, or once the only requests it still waits for have each been on their way for slowMs. A slow
+  // server then does not hold up the thread, and what it sends later still arrives through the callbacks.
+  const unlessSlow = (work, tag) => new Promise((resolve, reject) => {
+    const check = setInterval(() => {
+      const { queued, active } = fetcher.busy(tag);
+      if (!queued && active.length && active.every(r => Date.now() - r.since >= slowMs)) done(true);
+    }, Math.min(250, slowMs));
+    const done = early => {
+      clearInterval(check);
+      resolve(early);
+    };
+    work.then(() => done(false), error => {
+      clearInterval(check);
+      reject(error);
+    });
+  });
   const statusOf = url => {
     const hits = fetcher.log.filter(e => e.url === url && e.tag !== 'origin-api' && e.tag !== 'home');
     return hits.length ? hits[hits.length - 1].status : null;
@@ -211,16 +227,16 @@ export async function walkThread(input, opts = {}) {
         onReply(known);
       }
     };
-    await new Promise(resolve => {
+    const early = await unlessSlow(new Promise(resolve => {
       const stop = () => { clearTimeout(timer); stream.destroy(); resolve(); };
       const timer = setTimeout(stop, maxWalkMs);
       walkSignal?.addEventListener('abort', stop, { once: true });
       stream.on('data', onRow);
       stream.on('end', () => { clearTimeout(timer); resolve(); });
       stream.on('error', () => { clearTimeout(timer); resolve(); });
-    });
+    }), 'walk');
     walkDone(rows);
-    return { available: true, count: [...posts.values()].filter(p => p.inWalk).length };
+    return { available: true, count: [...posts.values()].filter(p => p.inWalk).length, early };
   };
 
   // The root server's own list of the thread (FEP-7888 context collection), read with Comunica base.
@@ -258,7 +274,7 @@ export async function walkThread(input, opts = {}) {
       const known = new Set([root, ...chain.map(([url]) => url), ...(posts.get(focus)?.readable ? [focus] : [])]);
       const todo = [...posts.values()].filter(p => p.inContext && !known.has(p.url));
       await timed('listed', async () => {
-        await Promise.all(todo.map(async p => {
+        await unlessSlow(Promise.all(todo.map(async p => {
           const info = await readPost(p.url, 'listed').catch(() => ({ status: statusOf(p.url) }));
           if (signal?.aborted) return;
           p.listMs = Date.now() - t0;
@@ -268,8 +284,8 @@ export async function walkThread(input, opts = {}) {
           p.content ??= info.content;
           p.published ??= info.published;
           onReply(p);
-        }));
-        return { available: true, count: todo.filter(p => p.readable).length, unreadable: todo.filter(p => !p.readable).length };
+        })), 'listed');
+        return { available: true, count: todo.filter(p => p.readable).length, unreadable: todo.filter(p => p.readable === false).length, slow: todo.filter(p => p.readable === undefined).length };
       });
     }
   }
