@@ -199,7 +199,7 @@ export function queryPanel({ trace, client, tags = {} }) {
       const st = !a ? (d.remembered ? 'kept' : '\u2026') : a.status > 0 ? a.status : a.refused ? 'cors' : 'err';
       const cls = !a ? (d.remembered ? 'kept' : 'pending') : a.status === 200 ? 'ok' : a.status === 401 || a.status === 403 ? 'signed' : 'bad';
       const what = [...d.tags].map(t => tags[t] ?? t).join(', ');
-      const how = [a?.route === 'proxy' ? 'via proxy' : '', a?.cached ? (a.kept ? 'read earlier' : 'cache') : '', !a && d.remembered ? 'remembered from an earlier visit' : '', d.kind === 'json' ? 'JSON' : ''].filter(Boolean);
+      const how = [a?.signed ? 'signed by your server' : a?.route === 'proxy' ? 'via proxy' : '', a?.cached ? (a.kept ? 'read earlier' : 'cache') : '', !a && d.remembered ? 'remembered from an earlier visit' : '', d.kind === 'json' ? 'JSON' : ''].filter(Boolean);
       return `<li class="${cls}"><span class="st">${esc(st)}</span><a class="where" href="${esc(d.url)}" target="_blank" rel="noopener">${esc(pathOf(d.url))}</a><span class="tag">${how.map(h => `<span class="route">${esc(h)}</span> `).join('')}${esc(what)}</span></li>`;
     };
     $q('.qp-docs').innerHTML = [...byHost].sort((a, b) => b[1].length - a[1].length)

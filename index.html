@@ -121,6 +121,16 @@
             <button id="proxy-save" type="button" class="ghost">Save</button>
           </div>
         </div>
+        <div class="setting" id="signing-setting">
+          <h2>Signing proxy of your own server</h2>
+          <p id="signing-status" class="muted"></p>
+          <label for="signing-url">Proxy URL with token</label>
+          <div class="row">
+            <input id="signing-url" type="url" placeholder="https://social.example/actor/proxy?token=…" autocomplete="off" spellcheck="false">
+            <button id="signing-save" type="button" class="ghost">Save</button>
+            <button id="signing-remove" type="button" class="ghost" hidden>Remove</button>
+          </div>
+        </div>
         <div class="setting" id="app-setting">
           <h2>Home screen app</h2>
           <p id="install-status" class="muted"></p>
@@ -160,7 +170,7 @@
           <h3>Why posts go missing</h3>
           <ul id="reason-list"></ul>
           <h3>Privacy</h3>
-          <p>The client runs in your browser, and what it keeps, such as the accounts you follow in it, stays in this browser. The proxy sees which public documents are fetched, but no cookies or tokens; the hosted proxy keeps no logs of its own. Images load straight from the servers that host them. A sign-in token stays in this browser and is only sent to your own server.</p>
+          <p>The client runs in your browser, and what it keeps, such as the accounts you follow in it, stays in this browser. The proxy sees which public documents are fetched, but no cookies or tokens; the hosted proxy keeps no logs of its own. Images load straight from the servers that host them. A sign-in token stays in this browser and is only sent to your own server, and so does the token of the signing proxy of your own server.</p>
           <h3>Findings</h3>
           <p>What does an anonymous client reach in a typical thread? See the <a href="./findings.html">recorded findings</a> for trending threads on eight large servers.</p>
         </div>

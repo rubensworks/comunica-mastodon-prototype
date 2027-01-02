@@ -3,6 +3,7 @@ import { session, signIn, signOut, completeSignIn, instanceOrigin } from './auth
 import { $, esc, CATS, REASON_TEXT } from './ui.js';
 import { EXAMPLES, PROFILES } from './examples.js';
 import { HOSTED_PROXY } from './config.js';
+import { checkSetting, loadSetting, parseSetting, saveSetting, takeFromHash } from './core/signing-proxy.js';
 import { createApp } from './app/shell.js';
 import { acctOf, accountIdOf, Q } from './app/data.js';
 import { route, routeOf as routeIn } from './app/cards.js';
@@ -34,9 +35,29 @@ const healthy = url => fetch(new URL('/proxy/health', url), { signal: AbortSigna
 // The client needs a proxy: Mastodon sends no CORS headers on most ActivityPub documents.
 // Requests still go directly to the server first; see src/core/fetcher.js.
 let proxy = '';
+let proxySigns = false;
 let proxyReady = Promise.resolve();
 const detectProxy = () => (proxyReady = findProxy());
+const fromLink = takeFromHash();
+if (fromLink) saveSetting(fromLink);
+
+// The signing proxy of the reader's own server goes first; without one, or if it refuses, a CORS proxy.
 async function findProxy() {
+  const signing = parseSetting(loadSetting());
+  $('signing-remove').hidden = !signing;
+  if (signing) {
+    const result = await checkSetting(signing);
+    const host = esc(new URL(signing.base).host);
+    if (result.ok) {
+      const until = result.expires ? ` The token is valid until ${esc(result.expires.toLocaleDateString())}.` : '';
+      $('signing-status').innerHTML = `The client reads through the proxy of <b>${host}</b>, which signs requests for servers that only answer signed ones.${until}`;
+      setProxy(signing.prefix, 'signing');
+      return;
+    }
+    $('signing-status').innerHTML = `The proxy of <b>${host}</b> is not used: ${esc(result.error)}.`;
+  } else {
+    $('signing-status').innerHTML = SIGNING_HELP;
+  }
   const candidates = [
     /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && ['local', new URL('./proxy?url=', location.href).href],
     localStorage.getItem('xray:proxy') && ['saved', localStorage.getItem('xray:proxy')],
@@ -52,11 +73,13 @@ async function findProxy() {
   setProxy('', '', failed.length ? `Could not reach ${failed.join(' or ')}.` : '');
 }
 const NO_PROXY = `Mastodon sends no CORS headers on ActivityPub documents, so browsers can\u2019t read them from another site. Run <code>npm start</code> from the <a href="${REPO}">repository</a> and use <code>http://localhost:8787/proxy?url=</code>, or host the proxy in <a href="${REPO}/tree/master/proxy"><code>proxy/</code></a>.`;
+const SIGNING_HELP = 'With a <a href="https://github.com/rubensworks/hermit-crab.js">Hermit Crab</a> site that runs <code>hermit-crab proxy</code>, paste what <code>hermit-crab proxy-token</code> prints, or open the link it prints with <code>--link</code>. The client then also reads servers that only answer signed requests. Only do this in your own browsers: the token lets anyone read as your server.';
 function setProxy(url, kind, problem = '') {
   proxy = url;
-  $('proxy-url').value = kind === 'hosted' ? '' : url;
+  proxySigns = kind === 'signing';
+  $('proxy-url').value = kind === 'hosted' || kind === 'signing' ? '' : url;
   $('proxy-url').placeholder = HOSTED_PROXY || 'http://localhost:8787/proxy?url=';
-  const where = { local: () => 'the local proxy that serves this page', saved: () => `<code>${esc(url)}</code>`, hosted: () => `the hosted proxy at <code>${esc(new URL(url).host)}</code>` }[kind]?.();
+  const where = { local: () => 'the local proxy that serves this page', saved: () => `<code>${esc(url)}</code>`, hosted: () => `the hosted proxy at <code>${esc(new URL(url).host)}</code>`, signing: () => `the signing proxy of <code>${esc(new URL(url).host)}</code>` }[kind]?.();
   $('proxy-status').innerHTML = url
     ? `The client uses ${where}. It only forwards public ActivityPub and JSON-LD documents.`
     : `${problem} No proxy is reachable, so the client can\u2019t read ActivityPub documents. ${NO_PROXY}`;
@@ -72,7 +95,27 @@ $('proxy-save').onclick = async () => {
     return;
   }
   localStorage.setItem('xray:proxy', value);
-  setProxy(value, 'saved');
+  if (!proxySigns) setProxy(value, 'saved');
+};
+$('signing-save').onclick = async () => {
+  const value = $('signing-url').value.trim();
+  const signing = parseSetting(value);
+  if (!signing) {
+    $('signing-status').innerHTML = 'That is not a proxy URL with a token, such as <code>https://social.example/actor/proxy?token=…</code>.';
+    return;
+  }
+  const result = await checkSetting(signing);
+  if (!result.ok) {
+    $('signing-status').innerHTML = `The proxy of <b>${esc(new URL(signing.base).host)}</b> refused: ${esc(result.error)}.`;
+    return;
+  }
+  saveSetting(value);
+  $('signing-url').value = '';
+  detectProxy();
+};
+$('signing-remove').onclick = () => {
+  saveSetting(null);
+  detectProxy();
 };
 
 function updateAuth() {
@@ -134,6 +177,7 @@ $('local-form').onsubmit = e => {
 const app = createApp($('app'), {
   follows,
   getProxy: () => proxy,
+  getProxySigns: () => proxySigns,
   getSession: session,
   getMe: () => localStorage.getItem(ME),
   onShow: () => launch.show(history.state?.depth ?? 0, location.search),

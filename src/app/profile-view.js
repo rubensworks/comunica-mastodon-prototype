@@ -27,9 +27,11 @@ export function profileView(ctx, input) {
     const host = p.host ?? new URL(p.actor).host;
     const joined = Date.parse(p.published) ? new Date(p.published).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : '';
     const routes = new Set(p.routes);
-    const how = !routes.has('proxy') ? 'directly, as it allows cross-origin reads'
-      : routes.has('direct') ? 'partly through the proxy, as it allows cross-origin reads of only some of them'
-        : 'through the proxy, as it does not allow cross-origin reads';
+    const signed = routes.has('signed') ? ', and signed by your server where it requires signatures' : '';
+    const how = routes.size === 1 && signed ? 'signed by your server, as it only answers signed requests'
+      : !routes.has('proxy') && !signed ? 'directly, as it allows cross-origin reads'
+        : routes.has('direct') ? `partly through the proxy, as it allows cross-origin reads of only some of them${signed}`
+          : `through the proxy, as it does not allow cross-origin reads${signed}`;
     const source = p.source === 'comunica'
       ? `Read with Comunica from ${esc(host)}\u2019s ActivityPub documents, ${how}.`
       : `${esc(host)} refuses unsigned requests for profile documents (HTTP ${esc(p.refused ?? '?')}), so this header comes from its Mastodon API. The posts below are still read with Comunica.`;

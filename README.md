@@ -200,6 +200,12 @@ Traversodon installs as a web app: on iPhone or iPad, open it in Safari, tap **S
 - In the home screen app, the client asks for persistent storage (`navigator.storage.persist()`), which WebKit grants by its own heuristics, and says whether it got it. Without it, the system may clear the storage when space runs low.
 - The status bar is drawn over the page (`black-translucent`), so a dark strip fills `env(safe-area-inset-top)` and the bars move down by as much; iOS 26.1 and later sometimes draw their own band instead, and then the inset is 0. The icons are drawn from `public/icons/icon.svg` with `node scripts/icons.cjs`.
 
+## Servers that only answer signed requests
+
+Some servers refuse unsigned requests: mastodon.social for actors, and servers in Mastodon's secure mode, such as infosec.exchange, for everything. Only a server can sign, so the client can use the signing proxy of a [Hermit Crab](https://github.com/rubensworks/hermit-crab.js) site that you run (`hermit-crab proxy`, see its README). Open the link that `hermit-crab proxy-token --link <this page>` prints, or paste the proxy URL with its token under the settings. The client then uses that proxy instead of the CORS proxy, and asks it again for documents that a server answered with `401` or `403`, remembering that kind of path for a day. The proxy sends an unsigned request first and only signs, as the site's instance actor, where that is refused. The request log and the profile header say what was signed.
+
+The token is kept in this browser's storage, and anyone who has it can read through your server until it expires or you revoke it, so only set it up in your own browsers. The proxy only answers the origins listed in its `proxy.origins`.
+
 ## Signing in
 
 Signing in is optional. The page registers an app on your server with the scopes `read:search read:statuses` and uses PKCE. The token stays in your browser's `localStorage`, and signing out revokes it. Your server then:
@@ -213,7 +219,7 @@ Signing in is optional. The page registers an app on your server with the scopes
 npm run dev       # Vite dev server on :5173; also run `npm run proxy`
                   # and paste http://localhost:8787/proxy?url= as the proxy URL
 npm test          # core logic against a mock fediverse, and the proxy
-npm run build && npm run e2e   # Playwright: profiles, boosts, threads, reachability, the query panel, back and exit, sign-in, no proxy, the home screen app
+npm run build && npm run e2e   # Playwright: profiles, boosts, threads, reachability, the query panel, back and exit, sign-in, no proxy, signing proxy, the home screen app
 ```
 
 `npm run e2e` takes `XRAY_REAL=1`, which also opens an example thread and profile on the real fediverse, and `SHOTS=<dir>`, which saves screenshots.

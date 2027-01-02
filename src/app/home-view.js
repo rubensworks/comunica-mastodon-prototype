@@ -31,6 +31,7 @@ const hostOf = url => new URL(url).host;
 const accounts = n => `${n} account${n === 1 ? '' : 's'}`;
 const why = status => (status === 401 || status === 403 ? 'only answers signed requests'
   : status === 404 || status === 410 ? 'is gone' : status ? `answered HTTP ${status}` : 'did not answer');
+const SIGNED_ONLY = why(401);
 
 const PLACEHOLDER = '<li class="placeholder" aria-hidden="true"><div class="status-row"><span class="avatar skeleton"></span><div class="status-main"><i></i><i></i><i></i></div></div></li>';
 const FOLLOWS_PANEL = `<details class="follows pad">
@@ -343,7 +344,8 @@ export function homeView(ctx, input) {
   async function readAccount(actor) {
     try {
       const known = memory.get(actor);
-      if (known?.why) {
+      // A refusal of unsigned requests, remembered from a visit without a signing proxy, does not hold with one.
+      if (known?.why && !(ctx.client.signs && known.why === SIGNED_ONLY)) {
         if (known.info) infos.set(actor, known.info);
         return fail(actor, known.why);
       }

@@ -96,7 +96,7 @@ export function tracedFetcher(fetcher, trace, { bundled = () => false } = {}) {
       // The first answer from the server itself counts; a later one from the cache adds nothing.
       const answered = () => {
         const e = fetcher.log.findLast(x => x.url === url);
-        if (e && (!d.answer || d.answer.cached)) d.answer = { status: e.status, route: e.route, cached: !!e.cached, refused: !!e.refused };
+        if (e && (!d.answer || d.answer.cached)) d.answer = { status: e.status, route: e.route, signed: !!e.signed, cached: !!e.cached, refused: !!e.refused };
       };
       const res = fetch(input, init);
       res.then(answered, answered);

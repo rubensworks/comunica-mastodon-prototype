@@ -759,6 +759,32 @@ const contents = page => page.$$eval('.home-view .timeline .status .content', el
     await bare.waitForSelector('.reach-run:enabled', { timeout: 60000 });
     assert.equal(await count(bare, '.thread .status'), 3, 'a saved proxy is used');
 
+    // The link of hermit-crab proxy-token --link sets up the signing proxy of the reader's own server.
+    const signing = await newPage();
+    if (hostedOrigin) await signing.route(`${hostedOrigin}/**`, route => route.abort());
+    const carolActor = `${mock.C}/users/carol`;
+    await signing.goto(`${BARE}?profile=${encodeURIComponent(carolActor)}#signing-proxy=${encodeURIComponent(mock.signingSetting)}`);
+    await signing.waitForSelector('.profile-head .display-name >> text=Carol', { timeout: 30000 });
+    assert.equal(new URL(signing.url()).hash, '', 'the token leaves the address bar');
+    assert.match(await text(signing, '#proxy-status'), /The client uses the signing proxy of 127\.0\.0\.1:\d+\./);
+    assert.match(await text(signing, '.source'), /Read with Comunica from .*, signed by your server, as it only answers signed requests\./);
+    await signing.waitForSelector('.timeline .status >> text=Carol posts for signed requests only', { timeout: 30000 });
+    assert.ok(mock.state.signed.includes(carolActor) && mock.state.signed.includes(`${carolActor}/outbox?page=true`), 'the actor and outbox were read signed');
+    assert.ok(await signing.locator('.requests .route >> text=signed by your server').count() >= 2, 'the request log says which requests were signed');
+    await shot(signing, 'e2e-signing-proxy');
+    await signing.click('.exit');
+    assert.match(await text(signing, '#signing-status'), /reads through the proxy of .*valid until/);
+    await signing.click('#signing-remove');
+    await signing.waitForFunction(() => document.getElementById('signing-status').textContent.includes('hermit-crab proxy-token'));
+    assert.ok(await signing.isHidden('#signing-remove'));
+    await signing.fill('#signing-url', mock.signingSetting.replace('e2e', 'wrong'));
+    await signing.click('#signing-save');
+    await signing.waitForFunction(() => document.getElementById('signing-status').textContent.includes('refused: The token is not valid'));
+    await signing.fill('#signing-url', mock.signingSetting);
+    await signing.click('#signing-save');
+    await signing.waitForFunction(() => document.getElementById('proxy-status').textContent.includes('signing proxy'));
+    assert.equal(await signing.inputValue('#signing-url'), '', 'a saved token leaves the field');
+
     if (hostedOrigin) {
       const hosted = await newPage();
       // Stand-in for the hosted Worker: the local proxy runs the same handler.

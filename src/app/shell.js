@@ -21,7 +21,7 @@ const SPARK_MS = 400;
 const MAX_ROWS = 200;
 const KEEP_VIEWS = 15;
 
-export function createApp(el, { getProxy, getSession, getMe = () => null, onExit, onShow = () => {}, follows }) {
+export function createApp(el, { getProxy, getProxySigns = () => false, getSession, getMe = () => null, onExit, onShow = () => {}, follows }) {
   el.innerHTML = `
   <header class="app-bar">
     <button type="button" class="exit" title="Back to the examples">${ICONS.exit}<span>Exit</span></button>
@@ -110,6 +110,10 @@ export function createApp(el, { getProxy, getSession, getMe = () => null, onExit
         if (entry.refused) {
           li.classList.add('refused');
           li.title = 'The server does not allow this cross-origin read, so it is asked again through the proxy.';
+        }
+        if (entry.signed) {
+          li.querySelector('.route').textContent = 'signed by your server';
+          li.title = 'The server only answers signed requests, so the proxy of your server signed this one.';
         }
       }
     }
@@ -204,7 +208,7 @@ export function createApp(el, { getProxy, getSession, getMe = () => null, onExit
     const proxy = getProxy();
     if (!client || clientProxy !== proxy) {
       client?.memory.flush();
-      client = createClient({ proxy, onRequest, onQuery });
+      client = createClient({ proxy, proxySigns: getProxySigns(), onRequest, onQuery });
       clientProxy = proxy;
       for (const v of views.values()) v.dispose();
       views.clear();

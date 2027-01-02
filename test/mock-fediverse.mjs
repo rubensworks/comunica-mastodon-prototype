@@ -1,6 +1,7 @@
 // Tiny fake servers holding one thread and its authors, plus Mastodon-style REST and OAuth on the home server.
 // A: home of the thread (context collection, REST API, OAuth). B: open server.
 // C: requires signed requests, except for the outboxes of frank and ivy, like mastodon.social for actors.
+// It serves carol's actor and outbox to signed requests.
 // Ivy's actor URL holds only an account id, like those of newer mastodon.social accounts. Hank on B follows ivy and carol.
 // B answers WebFinger for its accounts.
 // Olga on A follows accounts on every server, for discovery: their hashtags (dated up to 2027-01-02, some outside a
@@ -11,6 +12,7 @@
 // Documents on A, B and S carry an ETag and answer a matching If-None-Match with 304, as Mastodon and nginx do;
 // `state.notModified` lists the URLs answered so. Change `docs` to change what A and B serve.
 // Regenerate it with: hermit-crab build test/fixtures/static-site/src --out test/fixtures/static-site/build --offline
+// P: a stand-in for hermit-crab proxy, which signs requests that are refused unsigned. Its token is SIGNING_TOKEN.
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -18,8 +20,8 @@ import { readFile } from 'node:fs/promises';
 const AS = 'https://www.w3.org/ns/activitystreams';
 
 export async function startMockFediverse() {
-  const servers = await Promise.all([0, 0, 0, 0].map(() => listen()));
-  const [A, B, C, S] = servers.map(s => `http://127.0.0.1:${s.address().port}`);
+  const servers = await Promise.all([0, 0, 0, 0, 0].map(() => listen()));
+  const [A, B, C, S, P] = servers.map(s => `http://127.0.0.1:${s.address().port}`);
   const root = `${A}/users/alice/statuses/1`;
   const bob = `${B}/users/bob/statuses/2`;
   const carol = `${C}/users/carol/statuses/3`;
@@ -106,6 +108,16 @@ export async function startMockFediverse() {
       orderedItems: [{ id: `${ivyPost.id}/activity`, type: 'Create', actor: ivy, published: ivyPost.published, object: ivyPost }],
     },
   };
+  const carolActor = `${C}/users/carol`;
+  const carolPost = { id: `${carolActor}/statuses/9`, type: 'Note', attributedTo: carolActor, content: '<p>Carol posts for signed requests only</p>', published: '2026-12-12T08:00:00Z' };
+  const signedDocs = {
+    ...actor(C, 'carol', 'Carol'),
+    [`${carolActor}/outbox`]: { '@context': AS, id: `${carolActor}/outbox`, type: 'OrderedCollection', totalItems: 1, first: `${carolActor}/outbox?page=true` },
+    [`${carolActor}/outbox?page=true`]: {
+      '@context': AS, id: `${carolActor}/outbox?page=true`, type: 'OrderedCollectionPage', partOf: `${carolActor}/outbox`,
+      orderedItems: [{ id: `${carolPost.id}/activity`, type: 'Create', actor: carolActor, published: carolPost.published, object: carolPost }],
+    },
+  };
   const hank = `${B}/users/hank`;
   Object.assign(docs, actor(B, 'hank', 'Hank'), {
     [`${hank}/following`]: { '@context': AS, id: `${hank}/following`, type: 'OrderedCollection', totalItems: 2, orderedItems: [ivy, `${C}/users/carol`] },
@@ -116,7 +128,7 @@ export async function startMockFediverse() {
   const status = (id, uri, parentId, text, acct) => ({ id, uri, in_reply_to_id: parentId, content: `<p>${text}</p>`, created_at: at(uri), account: { acct } });
   // `delays` holds back the answer for a URL by some milliseconds, to test what arrives late; `limited` URLs are
   // answered 429, like a server that rate-limits.
-  const state = { codes: new Map(), tokens: new Set(), apps: 0, delays: new Map(), limited: new Set(), notModified: [] };
+  const state = { codes: new Map(), tokens: new Set(), apps: 0, delays: new Map(), limited: new Set(), notModified: [], signed: [] };
 
   const handle = which => async (req, res) => {
     const origin = { A, B, C }[which];
@@ -152,6 +164,10 @@ export async function startMockFediverse() {
       if (ivyOutbox[full]) return json(res, 200, ivyOutbox[full], 'application/activity+json');
       if (pathname === '/api/v1/statuses/3/context') return json(res, 200, { ancestors: [status('1', root, null, 'Root post by Alice', 'alice')], descendants: [] });
       if (pathname === '/api/v1/statuses/3') return json(res, 200, status('3', carol, '1', 'Carol replies to Alice', 'carol'));
+      if (req.headers.signature && signedDocs[full]) {
+        state.signed.push(full);
+        return json(res, 200, signedDocs[full], 'application/activity+json');
+      }
       return json(res, 401, { error: 'Request not signed' });
     }
     if (docs[full]) {
@@ -204,7 +220,8 @@ export async function startMockFediverse() {
   servers[1].on('request', handle('B'));
   servers[2].on('request', handle('C'));
   servers[3].on('request', staticSite({ 'https://static.test': S, 'https://a.test': A, 'https://b.test': B, 'https://c.test': C, '@static.test': `@${hostOf(A)}` }, state.notModified));
-  return { A, B, C, S, root, bob, carol, dan, gina, ivy, hank, olga: discovery.olga, ctx, state, docs, close: () => Promise.all(servers.map(s => new Promise(r => s.close(r)))) };
+  servers[4].on('request', signingProxy(P));
+  return { A, B, C, S, P, signingSetting: `${P}/actor/proxy?token=${SIGNING_TOKEN}`, root, bob, carol, dan, gina, ivy, hank, olga: discovery.olga, ctx, state, docs, close: () => Promise.all(servers.map(s => new Promise(r => s.close(r)))) };
 }
 
 const hostOf = url => new URL(url).host;
@@ -278,6 +295,30 @@ export function staticSite(origins, notModified = []) {
     if (!body) return json(res, 404, { error: 'Not found' });
     const type = pathname === '/.well-known/webfinger' ? 'application/jrd+json' : 'application/activity+json';
     validated(req, res, `${origins['https://static.test']}${req.url}`, Object.entries(origins).reduce((text, [from, to]) => text.replaceAll(from, to), body), type, notModified);
+  };
+}
+export const SIGNING_TOKEN = '1799057282.e2e';
+// The contract of hermit-crab proxy: GET <proxy>?token=&url= and <proxy>/health?token=, unsigned first, signed after 401 or 403.
+function signingProxy(P) {
+  return async (req, res) => {
+    const { pathname, searchParams } = new URL(req.url, P);
+    if (req.headers.origin) {
+      res.setHeader('access-control-allow-origin', req.headers.origin);
+      res.setHeader('access-control-expose-headers', 'link, retry-after, hermit-crab-signed');
+    }
+    if (req.method === 'OPTIONS') return end(res, 204);
+    if (searchParams.get('token') !== SIGNING_TOKEN) return json(res, 401, { error: 'The token is not valid, create another one with hermit-crab proxy-token' });
+    if (pathname === '/actor/proxy/health') return json(res, 200, { actor: `${P}/actor`, expires: '2027-01-02T10:08:02.000Z' });
+    if (pathname !== '/actor/proxy') return json(res, 404, { error: 'Not found' });
+    const target = searchParams.get('url');
+    const get = signed => fetch(target, { headers: { accept: req.headers.accept ?? 'application/activity+json', ...signed ? { signature: `keyId="${P}/actor#main-key"` } : {} } });
+    let answer = await get(false);
+    const signed = answer.status === 401 || answer.status === 403;
+    if (signed) answer = await get(true);
+    res.statusCode = answer.status;
+    res.setHeader('content-type', answer.headers.get('content-type') ?? 'application/json');
+    res.setHeader('hermit-crab-signed', String(signed));
+    res.end(Buffer.from(await answer.arrayBuffer()));
   };
 }
 const SCHEMA = { schema: 'http://schema.org#', PropertyValue: 'schema:PropertyValue', value: 'schema:value', toot: 'http://joinmastodon.org/ns#', discoverable: 'toot:discoverable' };

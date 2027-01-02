@@ -224,3 +224,65 @@ test('a fresh request revalidates with the server, and later requests share its 
   assert.equal(inits.length, 2);
   assert.equal(await f.stored('https://a.example/never'), null);
 });
+
+// Servers that refuse unsigned reads of their actors, and a signing proxy that reads them.
+function signingNetwork() {
+  const calls = [];
+  const fetch = async url => {
+    calls.push(url);
+    if (url.startsWith(PROXY)) return new Response('signed', { status: 200, headers: { 'hermit-crab-signed': 'true' } });
+    return new Response('{"error":"Request not signed"}', { status: url.includes('forbidden') ? 403 : 401 });
+  };
+  return { fetch, calls };
+}
+
+test('a signing proxy reads what servers refuse unsigned, and that kind of path goes there next time', async () => {
+  const net = signingNetwork();
+  const storage = memoryStorage();
+  const entries = [];
+  const f = createFetcher({
+    fetch: net.fetch, proxy: PROXY, proxySigns: true, memory: proxyMemory(null),
+    signingMemory: proxyMemory(storage, Date.now, 'traversodon:needs-signing'), onRequest: (e, stage) => stage === 'end' && entries.push(e),
+  });
+  assert.equal(await (await f.forTag('profile')('https://m.example/users/carol')).text(), 'signed');
+  assert.equal(await (await f.forTag('profile')('https://m.example/users/dave')).text(), 'signed');
+  assert.equal(await (await f.forTag('profile')('https://m.example/forbidden')).text(), 'signed', 'also after a 403');
+  assert.deepEqual(net.calls, [
+    'https://m.example/users/carol', via('https://m.example/users/carol'),
+    via('https://m.example/users/dave'),
+    'https://m.example/forbidden', via('https://m.example/forbidden'),
+  ]);
+  assert.deepEqual(entries.map(e => [e.route, e.status, e.signed]), [
+    ['direct', 401, false], ['proxy', 200, true], ['proxy', 200, true], ['direct', 403, false], ['proxy', 200, true],
+  ]);
+  assert.deepEqual(Object.keys(JSON.parse(storage.data.get('traversodon:needs-signing'))), ['m.example users/2', 'm.example forbidden/1']);
+});
+
+test('refusals stay answers without a signing proxy, and for requests that must go to the server itself', async () => {
+  const net = signingNetwork();
+  const cors = createFetcher({ fetch: net.fetch, proxy: PROXY, memory: proxyMemory(null), signingMemory: proxyMemory(null) });
+  assert.equal((await cors.forTag('profile')('https://m.example/users/carol')).status, 401);
+  const signing = createFetcher({ fetch: net.fetch, proxy: PROXY, proxySigns: true, memory: proxyMemory(null), signingMemory: proxyMemory(null) });
+  assert.equal((await signing.forTag('api', { direct: true })('https://m.example/users/carol')).status, 401);
+  assert.deepEqual(net.calls, ['https://m.example/users/carol', 'https://m.example/users/carol']);
+});
+
+test('a cached document keeps whether it was signed', async () => {
+  const net = signingNetwork();
+  const entries = [];
+  const f = createFetcher({
+    fetch: net.fetch, proxy: PROXY, proxySigns: true, cache: true, memory: proxyMemory(null), signingMemory: proxyMemory(null),
+    onRequest: (e, stage) => stage !== 'start' && entries.push(e),
+  });
+  await f.forTag('profile')('https://m.example/users/carol');
+  await f.forTag('profile')('https://m.example/users/carol');
+  assert.deepEqual(entries.map(e => [e.route, e.cached ?? false, e.signed]), [['direct', false, false], ['proxy', false, true], ['proxy', true, true]]);
+});
+
+test('what a CORS proxy says about signing is not taken for a signature', async () => {
+  const f = createFetcher({
+    fetch: async () => new Response('{}', { headers: { 'hermit-crab-signed': 'true' } }),
+    memory: proxyMemory(null), onRequest: (e, stage) => stage === 'end' && assert.equal(e.signed, false),
+  });
+  await f.forTag('x')('https://m.example/users/carol');
+});

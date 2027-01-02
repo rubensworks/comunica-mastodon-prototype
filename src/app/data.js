@@ -144,9 +144,10 @@ const browserStorage = () => {
 
 // memory: what is known about accounts, kept for a day and shared by every view.
 // scoped(trace) gives a view the same client, with its queries and documents recorded in its trace.
-export function createClient({ proxy, onRequest = () => {}, onQuery = () => () => {}, memory: ownMemory = null, trace = null, shared = null }) {
+export function createClient({ proxy, proxySigns = false, onRequest = () => {}, onQuery = () => () => {}, memory: ownMemory = null, trace = null, shared = null }) {
   const state = shared ?? {
-    fetcher: createFetcher({ proxy, cache: true, onRequest, perHost: 2, maxActive: 8 }),
+    signs: Boolean(proxy && proxySigns),
+    fetcher: createFetcher({ proxy, proxySigns, cache: true, onRequest, perHost: 2, maxActive: 8 }),
     engine: new QueryEngine(), serial: oneAtATimePerSource(), memory: ownMemory ?? accountMemory(browserStorage()),
     authors: new Map(), handles: new Map(), digests: new Map(), replyCounts: new Map(),
     // A server that refuses unsigned requests for one actor refuses them for all.
@@ -163,9 +164,12 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
     for (let i = fetcher.log.length - 1; i >= 0; i--) if (fetcher.log[i].url === url) return fetcher.log[i].status;
     return null;
   };
-  // Whether a document was read directly from its server or through the proxy.
+  // Whether a document was read directly from its server, through the proxy, or signed by the proxy.
   const routeOf = url => {
-    for (let i = fetcher.log.length - 1; i >= 0; i--) if (fetcher.log[i].url === url && fetcher.log[i].status > 0) return fetcher.log[i].route;
+    for (let i = fetcher.log.length - 1; i >= 0; i--) {
+      const entry = fetcher.log[i];
+      if (entry.url === url && entry.status > 0) return entry.signed ? 'signed' : entry.route;
+    }
     return null;
   };
 
@@ -559,7 +563,7 @@ export function createClient({ proxy, onRequest = () => {}, onQuery = () => () =
   const scoped = t => createClient({ onQuery, trace: t, shared: state });
 
   return {
-    fetcher, memory, statusOf, routeOf, webfinger, profile, note, notesIn, author, refusedAuthor, members, hashtags, outbox, page, reread, thread, api, replyCount,
+    fetcher, memory, signs: state.signs, statusOf, routeOf, webfinger, profile, note, notesIn, author, refusedAuthor, members, hashtags, outbox, page, reread, thread, api, replyCount,
     reactions, activityActor, replyTotal, scoped,
   };
 }

@@ -32,13 +32,16 @@ export function pathKind(url) {
 }
 
 const NEEDS_PROXY = 'traversodon:needs-proxy';
+const NEEDS_SIGNING = 'traversodon:needs-signing';
 const NEEDS_PROXY_MS = 24 * 60 * 60 * 1000;
+// Statuses of servers that only answer signed requests, which a signing proxy can make.
+const UNSIGNED_REFUSED = new Set([401, 403]);
 
 // The kinds of paths that refused a direct request, kept for a day so that they go straight to the proxy.
-export function proxyMemory(storage, now = Date.now) {
+export function proxyMemory(storage, now = Date.now, key = NEEDS_PROXY) {
   const read = () => {
     try {
-      return JSON.parse(storage?.getItem(NEEDS_PROXY) ?? '{}') ?? {};
+      return JSON.parse(storage?.getItem(key) ?? '{}') ?? {};
     } catch {
       return {};
     }
@@ -51,7 +54,7 @@ export function proxyMemory(storage, now = Date.now) {
       known.set(kind, now());
       const stored = Object.fromEntries(Object.entries({ ...read(), ...Object.fromEntries(known) }).filter(([, at]) => fresh(at)));
       try {
-        storage?.setItem(NEEDS_PROXY, JSON.stringify(stored));
+        storage?.setItem(key, JSON.stringify(stored));
       } catch {}
     },
   };
@@ -68,9 +71,11 @@ const browserStorage = () => {
 // Polite fetch wrapper: per-host and global concurrency limits, timeouts, a request log,
 // an optional proxy for documents that servers refuse to share cross-origin,
 // and optionally a cache that also merges concurrent requests for the same document.
+// With proxySigns, the proxy signs requests (hermit-crab proxy), so documents refused unsigned are asked again through it.
 export function createFetcher({
   fetch: baseFetch = globalThis.fetch.bind(globalThis),
   proxy = '',
+  proxySigns = false,
   perHost = 2,
   maxActive = 6,
   timeoutMs = 15000,
@@ -81,6 +86,7 @@ export function createFetcher({
   cacheMs = 10 * 60 * 1000,
   cacheSize = 800,
   memory = proxyMemory(browserStorage()),
+  signingMemory = proxyMemory(browserStorage(), Date.now, NEEDS_SIGNING),
 } = {}) {
   const log = [];
   const queue = [];
@@ -135,9 +141,10 @@ export function createFetcher({
           const res = await baseFetch(route === 'proxy' ? proxy + encodeURIComponent(url) : url, { ...init, headers, signal: signals });
           const body = await res.arrayBuffer();
           entry.status = res.status;
+          entry.signed = route === 'proxy' && res.headers.get('hermit-crab-signed') === 'true';
           entry.ms = Date.now() - t0;
           onRequest(entry, 'end');
-          return { status: res.status, statusText: res.statusText, headers: [...res.headers], body, url: route === 'proxy' ? url : res.url || url, route };
+          return { status: res.status, statusText: res.statusText, headers: [...res.headers], body, url: route === 'proxy' ? url : res.url || url, route, signed: entry.signed };
         } catch (error) {
           entry.status = -1;
           entry.error = error.name === 'TimeoutError' ? 'timeout' : (error.message || error.name);
@@ -152,15 +159,22 @@ export function createFetcher({
         const stop = [controller.signal, signal].find(s => s?.aborted);
         if (stop) return reject(stop.reason);
         const kind = pathKind(url);
+        const signs = proxySigns && proxy && !direct;
         try {
-          if (proxy && !direct && memory.has(kind)) return resolve(await attempt('proxy'));
+          if (proxy && !direct && (memory.has(kind) || (signs && signingMemory.has(kind)))) return resolve(await attempt('proxy'));
+          let record;
           try {
-            resolve(await attempt('direct'));
+            record = await attempt('direct');
           } catch (error) {
             if (error.name !== 'TypeError' || !proxy || direct || controller.signal.aborted || signal?.aborted) throw error;
             memory.add(kind);
-            resolve(await attempt('proxy'));
+            return resolve(await attempt('proxy'));
           }
+          if (signs && UNSIGNED_REFUSED.has(record.status) && !controller.signal.aborted && !signal?.aborted) {
+            signingMemory.add(kind);
+            return resolve(await attempt('proxy'));
+          }
+          resolve(record);
         } catch (error) {
           reject(error);
         }
@@ -221,7 +235,7 @@ export function createFetcher({
         job.result.then(record => {
           if (!settle()) return;
           if (hit) {
-            const entry = { url, host, tag, status: record.status, ms: 0, cached: true, route: record.route };
+            const entry = { url, host, tag, status: record.status, ms: 0, cached: true, route: record.route, signed: record.signed };
             log.push(entry);
             onRequest(entry, 'cache');
           }
